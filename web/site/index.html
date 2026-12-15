@@ -32,7 +32,7 @@
   <div class="hero-copy">
     <p class="lede">A C compiler whose back end emits COBOL, <span class="nowrap">written in COBOL.</span></p>
     <p>GnuCOBOL then compiles that COBOL into C, so C comes back out the far end. That is the joke. It is also how the build works.</p>
-    <p>It runs DOOM, in this browser tab. It compiles itself. It has <span data-stat="tests.total">49</span> tests, and every one of them exits with status 42.</p>
+    <p>It runs DOOM, in this browser tab. It runs SQLite. It compiles itself. It has <span data-stat="tests.total">49</span> tests, and every one of them exits with status 42.</p>
     <nav class="actions" aria-label="Jump to">
       <a class="key" href="#doom">Play DOOM</a>
       <a class="key" href="#compile">Compile something</a>
@@ -61,7 +61,7 @@
 <section class="page" id="compile" aria-labelledby="compile-h">
   <header class="runhead"><span>COBOLC CORPORATION</span><span>INTERACTIVE COMPILATION</span><span>PAGE 0003</span></header>
   <h2 id="compile-h">The compiler, running in your browser</h2>
-  <p class="measure">This is the real translator: <code>src/cobolc.cob</code>, 5,649 lines of COBOL, compiled by GnuCOBOL into C, compiled by clang into WebAssembly. Pick a program. Its LLVM IR was made by clang at build time, because a C compiler in a browser tab would be excessive. The COBOL is made now, on your machine, by COBOL.</p>
+  <p class="measure">This is the real translator: <code>src/cobolc.cob</code>, <span data-stat="translator_lines">10,758</span> lines of COBOL, compiled by GnuCOBOL into C, compiled by clang into WebAssembly. Pick a program. Its LLVM IR was made by clang at build time, because a C compiler in a browser tab would be excessive. The COBOL is made now, on your machine, by COBOL.</p>
   <div class="compile">
     <div class="compile-in">
       <label for="example">Program</label>
@@ -157,13 +157,51 @@
     </div>
   </div>
   <h3>Stage 2: the compiler compiles the compiler</h3>
-  <p class="measure">The translator itself went round. Its 5,649 lines of COBOL became 22,700 lines of C (cobc), then 12 MB of COBOL (cobolc, with GnuCOBOL's runtime and GMP compiled along), then 2.2 million lines of C (cobc again), then a 35 MB executable. That executable is a C-to-COBOL compiler. It translated all 32 tests it was given into exactly the same COBOL as the original, byte for byte, about 400 times more slowly.</p>
+  <p class="measure">The translator itself went round. The first time, its 5,649 lines of COBOL became 22,700 lines of C (cobc), then 12 MB of COBOL (cobolc, with GnuCOBOL's runtime and GMP compiled along), then 2.2 million lines of C (cobc again), then a 35 MB executable. That executable is a C-to-COBOL compiler. It translated all 32 tests it was given into exactly the same COBOL as the original, byte for byte, about 400 times more slowly.</p>
   <p class="pencil note-ouro" aria-hidden="true">GnuCOBOL's runtime,<br>compiled to COBOL,<br>running COBOL.<br>we checked. twice.</p>
 </section>
 
-<!-- ================================================================ PAGE 5: how slow -->
+<!-- ================================================================ PAGE 5: SQLite -->
+<section class="page" id="sqlite" aria-labelledby="sqlite-h">
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>DATABASE ADMINISTRATION</span><span>PAGE 0005</span></header>
+  <h2 id="sqlite-h">It runs SQLite</h2>
+  <p class="measure">SQLite 3.55.0 is one C file of 250,000 lines. Together with musl, cobolc turns it into <b>1.4 million lines of COBOL</b>. The bytecode interpreter at its heart, <code>sqlite3VdbeExec</code>, is a single COBOL program of 72,000 lines. GnuCOBOL turns all of that into 6.4 million lines of C, which is more than gcc would swallow in one piece, so <code>c2cob</code> now compiles anything past 200,000 lines of COBOL in parts.</p>
+  <p class="measure">Then it runs a 70-statement script against an in-memory database: joins, aggregates, window functions, recursive CTEs, JSON, dates, <code>printf</code>, transactions and savepoints, 3,000 rows sorted and grouped, and one constraint error on purpose. All 121 rows it prints are identical, byte for byte, to SQLite compiled natively by gcc. <span class="nowrap">gcc <code>-m32</code></span> and clang agree with both.</p>
+  <div class="sql">
+    <div class="listing-frame">
+      <div class="listing-meta">SQL IN: <a href="https://github.com/iladin/cobolc/blob/main/tests/sqlite/01_sqlite.in">tests/sqlite/01_sqlite.in</a></div>
+<pre class="listing" tabindex="0">WITH RECURSIVE chain(id, name, depth) AS (
+    SELECT id, name, 0 FROM emp WHERE boss IS NULL
+    UNION ALL
+    SELECT e.id, e.name, depth + 1
+      FROM emp e JOIN chain c ON e.boss = c.id)
+SELECT depth, name FROM chain ORDER BY depth, name;</pre>
+    </div>
+    <div class="listing-frame">
+      <div class="listing-meta">ROWS OUT, ON COBOL: <a href="https://github.com/iladin/cobolc/blob/main/tests/sqlite/01_sqlite.out">01_sqlite.out</a></div>
+<pre class="listing" tabindex="0">0|Grace
+1|Ada
+1|Herman
+1|Jean
+2|Bob
+2|Daniel
+2|Mary</pre>
+    </div>
+  </div>
+  <table class="report">
+    <thead><tr><th>Build</th><th>Runs the script in</th></tr></thead>
+    <tbody>
+      <tr><td>gcc, native</td><td>0.007 s</td></tr>
+      <tr><td>COBOLC</td><td>1.7 s</td></tr>
+    </tbody>
+  </table>
+  <p class="measure small">Checked in CI by <code>make test-sqlite</code> (the <code>sqlite</code> job). The VFS opens no files, its dice are fixed and its clock is stopped, so the output can be compared exactly. The whole story is <a href="https://github.com/iladin/cobolc/blob/main/docs/ROADMAP.md#25-sqlite-on-cobol">ROADMAP 25</a>.</p>
+  <p class="pencil note-sqlite" aria-hidden="true">a relational database<br>in a language older<br>than relational databases</p>
+</section>
+
+<!-- ================================================================ PAGE 6: how slow -->
 <section class="page" id="speed" aria-labelledby="speed-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>PERFORMANCE SUMMARY</span><span>PAGE 0005</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>PERFORMANCE SUMMARY</span><span>PAGE 0006</span></header>
   <h2 id="speed-h">How slow is it?</h2>
   <p class="measure">Measured with <code>make bench</code>, best of three, against gcc at <code>-O0</code>, which flatters us. The race below replays the real timings, slowed down 100 times so the native one is visible at all.</p>
   <div class="race" id="race">
@@ -184,17 +222,17 @@
   <p class="pencil note-speed" aria-hidden="true">0.037 s for fib(25).<br>we consider this<br>a win.</p>
 </section>
 
-<!-- ================================================================ PAGE 6: incidents -->
+<!-- ================================================================ PAGE 7: incidents -->
 <section class="page" id="incidents" aria-labelledby="inc-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>INCIDENT LOG</span><span>PAGE 0006</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>INCIDENT LOG</span><span>PAGE 0007</span></header>
   <h2 id="inc-h">Silent miscompiles, now loud</h2>
   <p class="measure">A compiler's worst bug is the one that compiles. These all did. Each was found, fixed, and pinned down by a test. Open one to read the report.</p>
   <div class="incidents" id="incident-list"></div>
 </section>
 
-<!-- ================================================================ PAGE 7: operator console -->
+<!-- ================================================================ PAGE 8: operator console -->
 <section class="page" id="console" aria-labelledby="console-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>OPERATOR CONSOLE</span><span>PAGE 0007</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>OPERATOR CONSOLE</span><span>PAGE 0008</span></header>
   <h2 id="console-h">Ask the operator</h2>
   <p class="measure">A 3270 session, more or less. Type <code>HELP</code>.</p>
   <div class="tube" id="tube">
@@ -203,9 +241,9 @@
   </div>
 </section>
 
-<!-- ================================================================ PAGE 8: punch cards -->
+<!-- ================================================================ PAGE 9: punch cards -->
 <section class="page" id="cards" aria-labelledby="cards-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>CARD PUNCH</span><span>PAGE 0008</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>CARD PUNCH</span><span>PAGE 0009</span></header>
   <h2 id="cards-h">Punch your own card</h2>
   <p class="measure">One line of COBOL per card, 80 columns, Hollerith code as punched by an IBM 029. Columns 1&ndash;6 are the sequence number and column 7 is the indicator, which is why COBOL code still starts in column 8.</p>
   <div class="punch">
@@ -221,17 +259,17 @@
   </div>
 </section>
 
-<!-- ================================================================ PAGE 9: job log -->
+<!-- ================================================================ PAGE 10: job log -->
 <section class="page" id="joblog" aria-labelledby="log-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>JES2 JOB LOG</span><span>PAGE 0009</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>JES2 JOB LOG</span><span>PAGE 0010</span></header>
   <h2 id="log-h">Job log</h2>
   <p class="measure" id="log-intro">Taken from <code>git log</code> when this page was built.</p>
   <pre class="joblog" id="joblog-out"></pre>
 </section>
 
-<!-- ================================================================ PAGE 10: FAQ -->
+<!-- ================================================================ PAGE 11: FAQ -->
 <section class="page" id="faq" aria-labelledby="faq-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>QUESTIONS FROM THE FLOOR</span><span>PAGE 0010</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>QUESTIONS FROM THE FLOOR</span><span>PAGE 0011</span></header>
   <h2 id="faq-h">Questions</h2>
   <dl class="faq">
     <dt>Why?</dt>
@@ -242,10 +280,12 @@
     <dd>Memory is one <code>PIC X(67108864)</code>: a 64 MB string. A pointer is an offset into it. Loading an <code>int</code> is a reference modification, <code>CC-MEM(addr + 1:4)</code>, with a <code>+ 1</code> because COBOL counts from one.</dd>
     <dt>And floating point?</dt>
     <dd>GnuCOBOL's floats are decimal underneath, so 0.1 + 0.2 came out 2 units in the last place wrong. COBOLC now does IEEE 754 itself, in integer COBOL, with round-to-nearest-even. Its output is checked against gcc's, digit for digit.</dd>
+    <dt>Can my C call the COBOL we already have?</dt>
+    <dd>Yes, unchanged. A fixed-format program with a LINKAGE SECTION, packed decimals and EBCDIC signs links next to the C, and a short adapter hands it slices of C memory <code>BY REFERENCE</code> (<code>tests/55_legacy_call</code>, <code>56_vendor_layout</code>). The generated code passes every test when built <code>-std=mf</code>, <code>-std=ibm</code> or <code>-fsign=EBCDIC -fnotrunc</code>, too.</dd>
     <dt>Should I use it in production?</dt>
     <dd>It would make an incredible story at your next incident review.</dd>
     <dt>Does it compile Linux?</dt>
-    <dd>No. It compiles Lua 5.4 (and passes 18 files of Lua's own test suite), a Forth interpreter, musl, GnuCOBOL's runtime, GMP, DOOM, and itself. Linux has been informed.</dd>
+    <dd>No. It compiles SQLite, Lua 5.4 (and passes 18 files of Lua's own test suite), a Forth interpreter, musl, GnuCOBOL's runtime, GMP, DOOM, and itself. Linux has been informed.</dd>
     <dt>Who made this?</dt>
     <dd><a href="https://github.com/iladin">iladin</a>, with Claude doing a great deal of the typing. The rule they agreed on: every feature must run, be tested, and exit 42.</dd>
   </dl>
@@ -253,7 +293,7 @@
 
 <!-- ================================================================ trailer page -->
 <section class="page trailer" aria-labelledby="end-h">
-  <header class="runhead"><span>COBOLC CORPORATION</span><span>END OF JOB</span><span>PAGE 0011</span></header>
+  <header class="runhead"><span>COBOLC CORPORATION</span><span>END OF JOB</span><span>PAGE 0012</span></header>
   <h2 id="end-h" class="sr-only">End of job</h2>
   <pre class="banner small" id="trailer-banner" aria-hidden="true"></pre>
   <p class="credits">Source: <a href="https://github.com/iladin/cobolc">github.com/iladin/cobolc</a>. DOOM via <a href="https://github.com/ozkl/doomgeneric">doomgeneric</a> (GPL-2.0). Game data: <a href="https://freedoom.github.io/">Freedoom</a> (BSD). COBOL by <a href="https://gnucobol.sourceforge.io/">GnuCOBOL</a>. Built from commit <a id="commit-link" data-stat="commit">this one</a>, on <span data-stat="built">a day that ended in y</span>.</p>

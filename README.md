@@ -133,6 +133,13 @@ UTF-8, the debug library and more, read from disk through COBOL's byte-stream fi
 `pcall` is built on `setjmp`/`longjmp`, which cobolc implements as a flag and a lot of `GOBACK`s.
 It takes 1.2 seconds. Lua's `return 6 * 7` is the process exit code.
 
+## It runs SQLite
+
+`tests/sqlite/01_sqlite` compiles SQLite 3.55.0 (the 250,000-line amalgamation) plus musl to **1.4 million lines of
+COBOL**; `sqlite3VdbeExec` alone is one 72,000-line program. A 70-statement script (joins, aggregates, window functions,
+recursive CTEs, JSON, transactions, savepoints) prints 121 rows identical to native gcc's. It takes 1.7 s; native takes
+7 ms. `make sqlite test-sqlite`, and [ROADMAP 25](docs/ROADMAP.md#25-sqlite-on-cobol) has the details.
+
 ## C and COBOL, calling each other
 
 Hand-written COBOL links straight into a C program: `bin/c2cob ledger.c ledger.cob`. In `tests/35_interop`,

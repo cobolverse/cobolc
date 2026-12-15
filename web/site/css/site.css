@@ -119,6 +119,7 @@ p { margin: 0 0 var(--line); }
 .note-pipeline { right: 0; top: 7rem; }
 .note-ouro { right: 0; top: 9rem; transform: rotate(3deg); }
 .note-speed { right: 1rem; top: 8rem; }
+.note-sqlite { right: 0; top: 8rem; transform: rotate(-3deg); }
 @media (max-width: 70rem) {
   .pencil { position: static; display: block; margin: 0 0 var(--line) 1rem; transform: rotate(-2deg); }
 }
@@ -205,6 +206,8 @@ p { margin: 0 0 var(--line); }
 /* ---------------------------------------------------------------- page 3: compile */
 .compile { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 1.5rem; align-items: start; }
 @media (max-width: 60rem) { .compile { grid-template-columns: 1fr; } }
+.sql { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; margin: var(--line) 0; }
+@media (max-width: 60rem) { .sql { grid-template-columns: 1fr; } }
 .compile label { display: block; font-weight: 700; margin: var(--line) 0 .3rem; }
 .compile label:first-child { margin-top: 0; }
 select, textarea, input {

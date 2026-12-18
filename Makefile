@@ -99,6 +99,20 @@ build/sqlite/sqlite3.c:
 test-sqlite: all build/wasi/libc.bc build/sqlite/sqlite3.c
 	@tests/run.sh tests/sqlite
 
+# The scenic route: C -> COBOL -> Rust -> a.out (bin/c2rs), with cobol2rust's
+# machine backend in place of GnuCOBOL. Needs Rust; fetches cobol2rust first.
+#   test-scenic        tests/scenic/*.c, each against the same C built with cc
+#   test-scenic-suite  this whole test suite, the scenic way (minutes)
+.PHONY: cobol2rust test-scenic test-scenic-suite
+cobol2rust:
+	@tools/get-cobol2rust.sh
+
+test-scenic: all cobol2rust
+	@tools/scenic.sh
+
+test-scenic-suite: all cobol2rust
+	@tools/scenic-suite.sh
+
 # DOOM on COBOL: ~80 s to build, ~25 s to play 60 frames of the demo.
 test-doom: all build/wasi/libc.bc build/freedoom/freedoom1.wad
 	@tests/run.sh tests/doom

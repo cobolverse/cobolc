@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# c2rs -- compile C to a native executable, by way of COBOL and Rust.
+#
+#   C --clang--> LLVM IR --cobolc--> COBOL --cobol2rust--> Rust --rustc--> a.out
+#
+# usage: c2rs [-k] [-O0|-O1|-O2|-O3] [--mem=SIZE] file.c [more.c | x.ll ...] [extra.cob ...] [-o output]
+#   more.c, x.ll   more C or LLVM IR for c2cob to compile with it
+#   extra.cob/.cbl hand-written COBOL to link in, as with c2cob (a first line
+#                  naming "c2cob-cobc: FLAGS" sets its dialect)
+#   -k        keep the COBOL and the Rust next to the output (file.cob, file.rs)
+#   -On       rustc's optimisation level (default -O1; -O2 on big programs
+#             takes minutes, which is part of the experience)
+#   --mem     size of C's memory, passed to cobolc's c2cob (default 4M)
+#
+# Needs `make` (build/cobolc) and tools/get-cobol2rust.sh (build/cobol2rust,
+# or set $COBOL2RUST to a checkout of your own with cobfront built).
+# Then: make test-scenic runs tests/scenic/*.c this way and natively.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COBOLC="$ROOT"
+COBOL2RUST="${COBOL2RUST:-$ROOT/build/cobol2rust}"
+KEEP=0; OPT=1; CFLAGS=()
+while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+        -k) KEEP=1 ;;
+        -O[0-3]) OPT="${1#-O}" ;;
+        --mem=*) CFLAGS+=("$1") ;;
+        *) echo "c2rs: unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+SRC="${1:?usage: c2rs [-k] [-On] [--mem=SIZE] file.c [more.c | x.ll ...] [extra.cob ...] [-o output]}"; shift
+OUT="${SRC%.c}"; MORE=(); EXTRA=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o) OUT="${2:?-o needs a name}"; shift 2 ;;
+        *.cob|*.cbl) EXTRA+=("$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"); shift ;;
+        *.c|*.ll|*.bc) MORE+=("$1"); shift ;;
+        *) echo "c2rs: what is $1?" >&2; exit 2 ;;
+    esac
+done
+[[ -x "$COBOLC/build/cobolc" ]] || { echo "c2rs: build/cobolc is missing (run make)" >&2; exit 2; }
+[[ -f "$COBOL2RUST/cobol2rust.py" ]] || { echo "c2rs: no cobol2rust at $COBOL2RUST (run tools/get-cobol2rust.sh or set COBOL2RUST)" >&2; exit 2; }
+
+W="$(mktemp -d "${TMPDIR:-/tmp}/c2rs.XXXXXX")"
+trap 'rm -rf "$W"' EXIT
+R="$COBOLC/runtime"
+
+# 1. C -> COBOL (cobolc stops before handing the COBOL to GnuCOBOL)
+"$COBOLC/bin/c2cob" -S ${CFLAGS[@]+"${CFLAGS[@]}"} "$SRC" ${MORE[@]+"${MORE[@]}"} -o "$W/prog.cob"
+
+# 2. cobolc's runtime: the copybooks (C's memory sized to match) and the
+#    COBOL that implements printf, malloc and IEEE doubles
+cp "$R"/cobolc-abi.cpy "$R"/cobolc-fop.cpy "$R"/core.cob "$R"/libcobolc.cob "$R"/softfloat.cob "$W/"
+MEM=$(grep -m1 -o 'MOVE [0-9]* TO CC-SP' "$W/prog.cob" | awk '{print $2}' || true)
+if [[ -n "$MEM" && "$MEM" != 4194304 ]]; then sed -i.bak "s/X(4194304)/X($MEM)/" "$W/cobolc-abi.cpy"; fi
+
+# 3. COBOL -> Rust: every C function is a COBOL program; the machine backend
+#    links them all into one Rust program
+python3 "$COBOL2RUST/cobol2rust.py" --backend machine --entry cobolc_start -I "$W" \
+    "$W/prog.cob" "$W/core.cob" "$W/libcobolc.cob" "$W/softfloat.cob" ${EXTRA[@]+"${EXTRA[@]}"} \
+    -o "$W/prog.rs" > "$W/c2r.log"
+
+# 4. Rust -> machine code
+rustc --edition 2021 -C opt-level="$OPT" -C overflow-checks=off -C debug-assertions=off \
+    -o "$OUT" "$W/prog.rs" 2> "$W/rustc.log" || { cat "$W/rustc.log" >&2; exit 1; }
+
+if [[ $KEEP == 1 ]]; then cp "$W/prog.cob" "${OUT}.cob"; cp "$W/prog.rs" "${OUT}.rs"; fi

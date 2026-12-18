@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# get-cobol2rust.sh -- fetch cobol2rust (https://github.com/iladin/cobol2rust)
+# at the commit pinned below into build/cobol2rust, and build cobfront, the
+# COBOL parser its machine backend reads COBOL with. bin/c2rs uses it.
+# Needs git, python3 and cargo.
+set -euo pipefail
+PIN=e303452e855951569507b422b1c7e6667bfc4576   # machine backend (cobol2rust#17)
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+D="${COBOL2RUST:-$ROOT/build/cobol2rust}"
+[[ -d "$D/.git" ]] || git clone -q https://github.com/iladin/cobol2rust "$D"
+git -C "$D" fetch -q origin
+git -C "$D" checkout -q --detach "$PIN"
+"$D/tools/get-cobfront.sh"
+echo "cobol2rust at $(git -C "$D" rev-parse --short=12 HEAD)"

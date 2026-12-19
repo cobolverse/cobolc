@@ -159,6 +159,43 @@ COBOL:   TOTAL               $1,461,118.49
 program (recursive Fibonacci, FizzBuzz, `DO`/`LOOP`) on COBOL, which runs on C. The exit code, 42,
 is computed in Forth.
 
+## Four languages deep: the scenic route
+
+GnuCOBOL is not the only way out of COBOL. `bin/c2rs` hands cobolc's COBOL to
+[cobol2rust](https://github.com/iladin/cobol2rust) instead, which turns it into Rust, which rustc turns
+into machine code by way of LLVM, which is where your C was two compilers ago.
+
+```
+ C ──clang──▶ LLVM IR ──cobolc──▶ COBOL ──cobol2rust──▶ Rust ──rustc──▶ a.out
+```
+
+```console
+$ make test-scenic          # fetches cobol2rust (tools/get-cobol2rust.sh), needs Rust
+$ bin/c2rs tests/scenic/hello.c -o /tmp/hello && /tmp/hello
+Hello from C.
+This line was C, then LLVM IR, then COBOL, then Rust, then machine code.
+It took the scenic route: 4 languages, 4 compilers, 0 regrets.
+```
+
+`make test-scenic` builds each program in `tests/scenic/` with `cc` and the long way, and the stdout and the
+exit code must match:
+
+| program | what it exercises | C | COBOL | Rust |
+|---|---|---:|---:|---:|
+| `hello.c` | `puts`, `printf` | 7 | 2,513 | 5,446 |
+| `fizzbuzz.c` | loops, `%` | 10 | 2,588 | 5,608 |
+| `collatz.c` | `unsigned` arithmetic | 15 | 2,580 | 5,543 |
+| `sieve.c` | `malloc`, `memset`, a non-zero exit | 17 | 2,612 | 5,746 |
+| `strings.c` | `strcmp`, `%-12s`, pointer swaps | 21 | 2,663 | 5,888 |
+| `queens.c` | recursion: a `RECURSIVE` COBOL program per call, a Rust function per program | 22 | 2,645 | 5,705 |
+| `mandelbrot.c` | `double`, in the soft-float written in COBOL, in Rust | 20 | 2,673 | 5,750 |
+
+(The COBOL column counts the runtime: printf and the soft-float are COBOL too, and they end up in the Rust.)
+A 7-line C program arrives in Rust about 780 times as long. `make test-scenic-suite` runs this whole test suite
+the same way: 53 of 55 pass, and the other two need `--wasi`, whose `ACCEPT` and file I/O cobol2rust's machine
+backend does not do yet. `mandelbrot` runs in 0.8 s this way and in 1.2 s through GnuCOBOL: COBOL is faster
+once it has stopped being COBOL.
+
 ## What doesn't (yet): see [docs/ROADMAP.md](docs/ROADMAP.md)
 
 `long double`, directories as fds, and speed (one `xor` is 32 divisions).

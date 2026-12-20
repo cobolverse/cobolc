@@ -27,7 +27,7 @@ function fillStats(d) {
     if (v == null) continue;
     if (el.dataset.stat === "commit") {
       el.textContent = String(v).slice(0, 7);
-      el.href = `https://github.com/iladin/cobolc/commit/${v}`;
+      el.href = `https://github.com/cobolverse/cobolc/commit/${v}`;
     } else el.textContent = typeof v === "number" ? fmt(v) : v;
   }
 }
@@ -258,7 +258,7 @@ function eggs() {
     }
   });
   console.log("%c" + bigText("COBOL").join("\n"), "font: 8px monospace; color: #1e2233");
-  console.log("You opened the developer tools. In 1959 this was a screwdriver.\nThe source: https://github.com/iladin/cobolc");
+  console.log("You opened the developer tools. In 1959 this was a screwdriver.\nThe source: https://github.com/cobolverse/cobolc");
 }
 
 (async function main() {

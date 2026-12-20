@@ -1,4 +1,4 @@
-# The site: https://iladin.github.io/cobolc/
+# The site: https://cobolverse.github.io/cobolc/
 #
 # Built by the pipeline it describes. Every number on the page is measured
 # here, DOOM and the translator are compiled to WebAssembly (by way of COBOL),

@@ -8,8 +8,8 @@
 <meta property="og:title" content="COBOLC: C to COBOL to C, and it runs DOOM">
 <meta property="og:description" content="A C compiler that emits COBOL, written in COBOL. Play DOOM compiled through 287,374 lines of COBOL, in your browser.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://iladin.github.io/cobolc/">
-<meta property="og:image" content="https://iladin.github.io/cobolc/og.png">
+<meta property="og:url" content="https://cobolverse.github.io/cobolc/">
+<meta property="og:image" content="https://cobolverse.github.io/cobolc/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A line-printer banner reading COBOLC beside a beige monitor showing DOOM">
@@ -37,7 +37,7 @@
       <a class="key" href="#doom">Play DOOM</a>
       <a class="key" href="#compile">Compile something</a>
       <a class="key" href="#pipeline">Follow fib.c through it</a>
-      <a class="key ghost" href="https://github.com/iladin/cobolc">Read the source</a>
+      <a class="key ghost" href="https://github.com/cobolverse/cobolc">Read the source</a>
     </nav>
   </div>
   <p class="pencil note-hero" aria-hidden="true">this is not a bit.<br>(it is a bit. it also works.)</p>
@@ -169,7 +169,7 @@
   <p class="measure">Then it runs a 70-statement script against an in-memory database: joins, aggregates, window functions, recursive CTEs, JSON, dates, <code>printf</code>, transactions and savepoints, 3,000 rows sorted and grouped, and one constraint error on purpose. All 121 rows it prints are identical, byte for byte, to SQLite compiled natively by gcc. <span class="nowrap">gcc <code>-m32</code></span> and clang agree with both.</p>
   <div class="sql">
     <div class="listing-frame">
-      <div class="listing-meta">SQL IN: <a href="https://github.com/iladin/cobolc/blob/main/tests/sqlite/01_sqlite.in">tests/sqlite/01_sqlite.in</a></div>
+      <div class="listing-meta">SQL IN: <a href="https://github.com/cobolverse/cobolc/blob/main/tests/sqlite/01_sqlite.in">tests/sqlite/01_sqlite.in</a></div>
 <pre class="listing" tabindex="0">WITH RECURSIVE chain(id, name, depth) AS (
     SELECT id, name, 0 FROM emp WHERE boss IS NULL
     UNION ALL
@@ -178,7 +178,7 @@
 SELECT depth, name FROM chain ORDER BY depth, name;</pre>
     </div>
     <div class="listing-frame">
-      <div class="listing-meta">ROWS OUT, ON COBOL: <a href="https://github.com/iladin/cobolc/blob/main/tests/sqlite/01_sqlite.out">01_sqlite.out</a></div>
+      <div class="listing-meta">ROWS OUT, ON COBOL: <a href="https://github.com/cobolverse/cobolc/blob/main/tests/sqlite/01_sqlite.out">01_sqlite.out</a></div>
 <pre class="listing" tabindex="0">0|Grace
 1|Ada
 1|Herman
@@ -195,7 +195,7 @@ SELECT depth, name FROM chain ORDER BY depth, name;</pre>
       <tr><td>COBOLC</td><td>1.7 s</td></tr>
     </tbody>
   </table>
-  <p class="measure small">Checked in CI by <code>make test-sqlite</code> (the <code>sqlite</code> job). The VFS opens no files, its dice are fixed and its clock is stopped, so the output can be compared exactly. The whole story is <a href="https://github.com/iladin/cobolc/blob/main/docs/ROADMAP.md#25-sqlite-on-cobol">ROADMAP 25</a>.</p>
+  <p class="measure small">Checked in CI by <code>make test-sqlite</code> (the <code>sqlite</code> job). The VFS opens no files, its dice are fixed and its clock is stopped, so the output can be compared exactly. The whole story is <a href="https://github.com/cobolverse/cobolc/blob/main/docs/ROADMAP.md#25-sqlite-on-cobol">ROADMAP 25</a>.</p>
   <p class="pencil note-sqlite" aria-hidden="true">a relational database<br>in a language older<br>than relational databases</p>
 </section>
 
@@ -296,7 +296,7 @@ SELECT depth, name FROM chain ORDER BY depth, name;</pre>
   <header class="runhead"><span>COBOLC CORPORATION</span><span>END OF JOB</span><span>PAGE 0012</span></header>
   <h2 id="end-h" class="sr-only">End of job</h2>
   <pre class="banner small" id="trailer-banner" aria-hidden="true"></pre>
-  <p class="credits">Source: <a href="https://github.com/iladin/cobolc">github.com/iladin/cobolc</a>. DOOM via <a href="https://github.com/ozkl/doomgeneric">doomgeneric</a> (GPL-2.0). Game data: <a href="https://freedoom.github.io/">Freedoom</a> (BSD). COBOL by <a href="https://gnucobol.sourceforge.io/">GnuCOBOL</a>. Built from commit <a id="commit-link" data-stat="commit">this one</a>, on <span data-stat="built">a day that ended in y</span>.</p>
+  <p class="credits">Source: <a href="https://github.com/cobolverse/cobolc">github.com/cobolverse/cobolc</a>. DOOM via <a href="https://github.com/ozkl/doomgeneric">doomgeneric</a> (GPL-2.0). Game data: <a href="https://freedoom.github.io/">Freedoom</a> (BSD). COBOL by <a href="https://gnucobol.sourceforge.io/">GnuCOBOL</a>. Built from commit <a id="commit-link" data-stat="commit">this one</a>, on <span data-stat="built">a day that ended in y</span>.</p>
   <p class="stoprun">STOP RUN.</p>
 </section>
 

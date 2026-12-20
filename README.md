@@ -1,13 +1,13 @@
 # COBOLC
 
-[![test](https://github.com/iladin/cobolc/actions/workflows/test.yml/badge.svg)](https://github.com/iladin/cobolc/actions/workflows/test.yml)
-[![pages](https://github.com/iladin/cobolc/actions/workflows/pages.yml/badge.svg)](https://iladin.github.io/cobolc/)
+[![test](https://github.com/cobolverse/cobolc/actions/workflows/test.yml/badge.svg)](https://github.com/cobolverse/cobolc/actions/workflows/test.yml)
+[![pages](https://github.com/cobolverse/cobolc/actions/workflows/pages.yml/badge.svg)](https://cobolverse.github.io/cobolc/)
 
 **A C compiler that targets COBOL. Written in COBOL.**
 
-**[Play DOOM on COBOL in your browser](https://iladin.github.io/cobolc/#doom)**: DOOM, compiled through 287,694 lines
+**[Play DOOM on COBOL in your browser](https://cobolverse.github.io/cobolc/#doom)**: DOOM, compiled through 287,694 lines
 of COBOL and then to WebAssembly, with a button that checks its pixels against native gcc. The same page runs the
-compiler itself, live, on your machine. [iladin.github.io/cobolc](https://iladin.github.io/cobolc/)
+compiler itself, live, on your machine. [cobolverse.github.io/cobolc](https://cobolverse.github.io/cobolc/)
 
 ```
 C ──clang──▶ LLVM IR ──cobolc──▶ COBOL ──cobc──▶ C ──cc──▶ a.out
@@ -162,7 +162,7 @@ is computed in Forth.
 ## Four languages deep: the scenic route
 
 GnuCOBOL is not the only way out of COBOL. `bin/c2rs` hands cobolc's COBOL to
-[cobol2rust](https://github.com/iladin/cobol2rust) instead, which turns it into Rust, which rustc turns
+[cobol2rust](https://github.com/cobolverse/cobol2rust) instead, which turns it into Rust, which rustc turns
 into machine code by way of LLVM, which is where your C was two compilers ago.
 
 ```

@@ -90,7 +90,7 @@ export function initConsole(site) {
       "  NONVSAM ---- COBOLC.CARDS               (PAGE 0009)",
       "  NONVSAM ---- COBOLC.JOBLOG              (PAGE 0010)",
     ].join("\n")),
-    SOURCE: () => { say("HTTPS://GITHUB.COM/ILADIN/COBOLC"); window.open("https://github.com/iladin/cobolc", "_blank", "noopener"); },
+    SOURCE: () => { say("HTTPS://GITHUB.COM/COBOLVERSE/COBOLC"); window.open("https://github.com/cobolverse/cobolc", "_blank", "noopener"); },
     CLEAR: () => { out.innerHTML = ""; },
     ENTERPRISE: () => { document.body.classList.toggle("enterprise"); say(document.body.classList.contains("enterprise") ? "ENTERPRISE MODE ON. SYNERGY ENABLED." : "ENTERPRISE MODE OFF."); },
     SUDO: () => say("SUDO IS NOT A COBOL VERB. YOU MAY SUBMIT A CHANGE REQUEST. TRY: PLEASE", "warn"),

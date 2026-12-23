@@ -36,7 +36,10 @@ export function initDoom(site) {
   const led = document.querySelector("#doom-led"), cons = document.querySelector("#doom-console");
   const result = document.querySelector("#verify-result"), crt = canvas.closest(".crt");
   const st = { fps: document.querySelector("#st-fps"), ms: document.querySelector("#st-ms"), frames: document.querySelector("#st-frames"), reads: document.querySelector("#st-reads") };
-  let worker = null, running = false, frameTimes = [], lastFrame = 0;
+  const check = document.querySelector("#doom-check");
+  // game is the DOOM you play. checker is a second one that plays the demo and
+  // hashes frame 60; the game waits for it, so checking never costs you a level.
+  let game = null, checker = null, files = null, busy = false, running = false, visible = true, frameTimes = [], lastFrame = 0;
   const logLines = [];
   const say = (s) => { logLines.push(s); while (logLines.length > 14) logLines.shift(); log.textContent = logLines.join("\n"); };
   let partial = "";
@@ -45,14 +48,14 @@ export function initDoom(site) {
   // paint a test card so the monitor is not just black
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 200);
 
-  const sendKey = (code, pressed) => worker && worker.postMessage({ type: "key", code: (pressed ? 256 : 0) | code });
+  const sendKey = (code, pressed) => game && !checker && game.postMessage({ type: "key", code: (pressed ? 256 : 0) | code });
   window.__doom = {
-    running: () => running,
+    running: () => running && !checker,
     type: (s) => { for (const ch of s) { const c = ch.charCodeAt(0); sendKey(c, true); sendKey(c, false); } },
   };
 
   const keyHandler = (pressed) => (e) => {
-    if (!running) return;
+    if (!running || checker) return;
     if (!crt.matches(":hover, :focus-within") && document.fullscreenElement !== crt && document.activeElement !== canvas) return;
     const k = doomKey(e);
     if (k == null) return;
@@ -77,44 +80,78 @@ export function initDoom(site) {
 
   // stop burning CPU on COBOL nobody is watching
   new IntersectionObserver(([e]) => {
-    if (!worker) return;
-    worker.postMessage({ type: e.isIntersecting ? "resume" : "pause" });
-    led.className = "led " + (e.isIntersecting ? "on" : "busy");
+    visible = e.isIntersecting;
+    const w = checker || game;
+    if (!w) return;
+    w.postMessage({ type: visible ? "resume" : "pause" });
+    led.className = "led " + (visible ? "on" : "busy");
   }).observe(crt);
+
+  const setBusy = (on) => { busy = on; check.disabled = on; };
+
+  // Downloaded and compiled once, however many times DOOM is started.
+  async function download(d) {
+    let wasmGot = 0, wadGot = 0;
+    const wasmTotal = d?.doom.wasm_gz_bytes || 1, wadTotal = d?.doom.wad_gz_bytes || 1;
+    const progress = () => {
+      const k = (wasmGot + wadGot) / (wasmTotal + wadTotal);
+      bar.style.width = `${Math.min(100, k * 100).toFixed(1)}%`;
+    };
+    say("IEC161I MOUNT VOL=DOOM01 (doom.wasm) AND VOL=WAD001 (freedoom1.wad)");
+    const [wasm, wad] = await Promise.all([
+      fetchGz("wasm/doom.wasm.gz", (g) => { wasmGot = g; progress(); }),
+      fetchGz("wasm/freedoom1.wad.gz", (g) => { wadGot = g; progress(); }),
+    ]);
+    say(`        ${mb(wasm.byteLength)} MB OF WEBASSEMBLY, ${mb(wad.byteLength)} MB OF WAD`);
+    say("IGY0000I COMPILING WEBASSEMBLY (YOUR BROWSER IS NOW A COBOL SHOP)");
+    return { module: await WebAssembly.compile(wasm), wad };
+  }
+
+  // Back to the start screen, with both buttons on it.
+  function showOverlay(text) {
+    loading.hidden = true; overlay.hidden = false; led.className = "led";
+    overlay.querySelector(".insert").textContent = text;
+  }
+
+  // The checker is done, one way or another: back to the game, if there is one.
+  function endCheck(text) {
+    checker.terminate(); checker = null;
+    frameTimes = []; lastFrame = 0;
+    setBusy(false);
+    if (!game) { showOverlay(text); return; }
+    loading.hidden = true; led.className = "led " + (visible ? "on" : "busy");
+    if (visible) game.postMessage({ type: "resume" });
+    canvas.focus({ preventScroll: true });
+  }
 
   async function start(mode) {
     const d = site.data;
+    setBusy(true);
+    if (game) game.postMessage({ type: "pause" });
+    else { cons.hidden = false; cons.textContent = ""; }
     overlay.hidden = true; loading.hidden = false; led.className = "led busy";
-    result.textContent = ""; logLines.length = 0; log.textContent = ""; partial = "";
-    cons.hidden = false; cons.textContent = "";
+    result.textContent = ""; check.textContent = "Verify"; logLines.length = 0; log.textContent = ""; partial = "";
+    frameTimes = []; lastFrame = 0;
     if (matchMedia("(pointer: coarse)").matches && mode === 0) document.querySelector("#touchpad").hidden = false;
-    say("IEF236I ALLOC. FOR DOOM");
+    say(mode ? "IEF236I ALLOC. FOR VERIFY" : "IEF236I ALLOC. FOR DOOM");
+    if (game) say("        YOUR GAME IS PAUSED. IT COMES BACK WHEN THIS IS DONE.");
     say(`        ${d ? d.doom.cob_lines.toLocaleString() : "287,374"} LINES OF COBOL, COMPILED TO WEBASSEMBLY AT BUILD TIME`);
     try {
-      let wasmGot = 0, wadGot = 0;
-      const wasmTotal = d?.doom.wasm_gz_bytes || 1, wadTotal = d?.doom.wad_gz_bytes || 1;
-      const progress = () => {
-        const k = (wasmGot + wadGot) / (wasmTotal + wadTotal);
-        bar.style.width = `${Math.min(100, k * 100).toFixed(1)}%`;
-      };
-      say("IEC161I MOUNT VOL=DOOM01 (doom.wasm) AND VOL=WAD001 (freedoom1.wad)");
-      const [wasm, wad] = await Promise.all([
-        fetchGz("wasm/doom.wasm.gz", (g) => { wasmGot = g; progress(); }),
-        fetchGz("wasm/freedoom1.wad.gz", (g) => { wadGot = g; progress(); }),
-      ]);
-      say(`        ${mb(wasm.byteLength)} MB OF WEBASSEMBLY, ${mb(wad.byteLength)} MB OF WAD`);
-      say("IGY0000I COMPILING WEBASSEMBLY (YOUR BROWSER IS NOW A COBOL SHOP)");
-      const module = await WebAssembly.compile(wasm);
+      files ??= download(d);
+      const { module, wad } = await files;
       say("IEF403I DOOM - STARTED. GNUCOBOL RUNTIME INITIALIZING. CC-MEM: PIC X(67108864).");
       const timer = document.querySelector("#doom-timer"), t0 = performance.now();
       const tick = setInterval(() => {
         timer.textContent = `DOOM_INIT: ${((performance.now() - t0) / 1000).toFixed(0)} S OF COBOL SO FAR (USUALLY ABOUT 10)`;
       }, 500);
-      worker = new Worker(new URL("./doom-worker.js", import.meta.url), { type: "module" });
+      let ready = false;
+      const worker = new Worker(new URL("./doom-worker.js", import.meta.url), { type: "module" });
+      if (mode === 1) checker = worker; else game = worker;
       worker.onmessage = ({ data: m }) => {
+        if (worker !== (checker || game)) return;      // a paused game's last frame
         if (m.type === "stdout") {
           cons.textContent += m.text; cons.scrollTop = cons.scrollHeight;
-          if (!running) {
+          if (!ready) {
             const lines = (partial + m.text).split("\n");
             partial = lines.pop();
             for (const l of lines) if (l.trim()) say("  " + l.trim());
@@ -122,7 +159,8 @@ export function initDoom(site) {
         } else if (m.type === "ready") {
           clearInterval(tick); timer.textContent = "";
           say(`DOOM_INIT TOOK ${(m.ms / 1000).toFixed(1)} S OF COBOL.`);
-          running = true; loading.hidden = true; led.className = "led on";
+          ready = true; loading.hidden = true; led.className = "led on";
+          if (mode === 0) { running = true; setBusy(false); }
           canvas.focus({ preventScroll: true });
         } else if (m.type === "frame") {
           ctx.putImageData(new ImageData(new Uint8ClampedArray(m.rgba), 320, 200), 0, 0);
@@ -143,21 +181,34 @@ export function initDoom(site) {
           result.textContent = ok
             ? `Frame 60 hash ${m.hash}: identical to DOOM compiled natively by gcc on x86-64. Every pixel survived the trip through COBOL.`
             : `Frame 60 hash ${m.hash}, but the native build says ${want}. Something is wrong; please open an issue.`;
+          endCheck(ok ? "VERIFIED" : "MISMATCH");
+          check.textContent = ok ? "Verified \u2713" : "Mismatch";      // in full screen, the only place you'd see it
         } else if (m.type === "exit") {
           clearInterval(tick); timer.textContent = "";
-          running = false; led.className = "led";
-          loading.hidden = true; overlay.hidden = false;
-          overlay.querySelector(".insert").textContent = m.error ? "ABEND" : `STOP RUN (${m.code})`;
           if (m.error) { cons.textContent += "\n" + m.error; console.error(m.error); }
+          const text = m.error ? "ABEND" : `STOP RUN (${m.code})`;
+          if (mode === 1) {
+            result.className = "verify-result bad";
+            result.textContent = "The check stopped before frame 60, so there is no hash to compare.";
+            endCheck(text);
+          } else {
+            game.terminate(); game = null; running = false;
+            setBusy(false); showOverlay(text);
+          }
         }
       };
-      worker.postMessage({ type: "start", mode, module, wad }, [wad]);
+      const copy = wad.slice(0);           // the worker keeps the one it is given
+      worker.postMessage({ type: "start", mode, module, wad: copy }, [copy]);
     } catch (e) {
-      say(`IEC145I 413-18 ${String(e.message || e).toUpperCase()}`);
-      led.className = "led";
+      files = null;                        // so the next press tries the download again
+      setBusy(false);
+      result.className = "verify-result bad";
+      result.textContent = `DOOM didn't load: ${e.message || e}`;
+      showOverlay("ABEND");
     }
   }
-  const go = (mode) => () => { if (!worker) start(mode); };
+  const go = (mode) => () => { if (!busy && (mode === 1 || !game)) start(mode); };
   document.querySelector("#doom-play").addEventListener("click", go(0));
   document.querySelector("#doom-verify").addEventListener("click", go(1));
+  check.addEventListener("click", go(1));
 }

@@ -70,10 +70,11 @@
         <summary>Show the C</summary>
         <pre class="listing small" id="example-c"></pre>
       </details>
-      <label for="ir">LLVM IR (you may edit it, if you know what you are doing, or especially if you don't)</label>
+      <label for="ir">LLVM IR (you may edit it, if you know what you are doing, or especially if you don't; it takes IR, not C)</label>
       <textarea id="ir" spellcheck="false" rows="16"></textarea>
       <button class="key" id="translate" type="button">Translate to COBOL</button>
       <p class="status" id="translate-status" role="status"></p>
+      <button class="key" id="ir-reset" type="button" hidden>Put the sample back</button>
     </div>
     <div class="compile-out listing-frame">
       <div class="listing-meta" id="cob-meta">COBOL output</div>
@@ -108,6 +109,7 @@
       <div class="crt-chin">
         <span class="badge">COBOL&nbsp;3270</span>
         <span class="led" id="doom-led"></span>
+        <button class="chin-key" id="doom-check" type="button" title="Check frame 60 against native gcc. A game in progress waits.">Verify</button>
         <button class="knob" id="doom-full" type="button" aria-label="Full screen">&#x26F6;</button>
       </div>
     </div>
@@ -121,7 +123,7 @@
     <div class="doom-help">
       <p><b>Keys.</b> Arrows move. Ctrl fires, Space opens doors, Shift runs, Alt strafes, Enter selects, Esc is the menu, 1&ndash;7 pick weapons.</p>
       <p><b>About the frame rate.</b> <span data-stat="doom.fps">About 30</span> frames a second on the machine that built this page (<span data-stat="doom.cpu">a server core</span>), after <span data-stat="doom.init_s">a few</span> seconds of starting up, measured when it was built. It used to be under one. Every pixel goes through COBOL, and GnuCOBOL does every <code>COMPUTE</code> in GMP bignums, so DOOM's arithmetic is mostly not <code>COMPUTE</code> any more: an add is <code>SET</code> on an <code>INDEX</code> item, which is secretly a C <code>int</code>, and a shift or a division is a reference modification, which GnuCOBOL works out in C, read back one byte at a time from a table of the numbers 0 to 255. DOOM was designed for a 33&nbsp;MHz 486. It is now running on what is, in spirit, a 1959 business computer.</p>
-      <p><b>Verify against native.</b> Plays Freedoom's first demo with a fake clock and hashes frame 60. The hash must equal the one from DOOM compiled natively by gcc on x86-64: <code>9d926b6d9c032a99</code>. Every pixel identical, after a round trip through COBOL.</p>
+      <p><b>Verify against native.</b> Works before a game or in the middle of one (the Verify button under the screen); your game waits. Plays Freedoom's first demo with a fake clock and hashes frame 60. The hash must equal the one from DOOM compiled natively by gcc on x86-64: <code>9d926b6d9c032a99</code>. Every pixel identical, after a round trip through COBOL.</p>
     </div>
     <div class="doom-cobol">
       <h3>The COBOL behind the pixels</h3>

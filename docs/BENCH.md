@@ -179,3 +179,22 @@ old translation, best of 3 (DOOM: best of 2, natively compiled, not WebAssembly)
 | lua build (c2cob, all stages) | 71.3 s | 45.9 s | |
 | DOOM, 60 demo frames (tests/doom) | 2.16 s | **1.46 s** | 1.48×, frame 60 `9d926b6d9c032a99` both |
 | SQLite's IR (tests/sqlite) | 31 MB | 15 MB | |
+
+## 2026-12-24: a short cut for doubles in softfloat
+
+4 CPU Xeon @ 2.30GHz, cobc 3.1.2, best of 5. The other three benchmarks don't use floating point and didn't change.
+
+| | before | after | |
+|---|---|---|---|
+| harmonic | 0.374 s | **0.018 s** | 21× |
+| harmonic, by way of cobol2rust | 0.303 s | **0.017 s** | 18× |
+
+Per `CALL "cobolc_fop"`, 200,000 calls from C (cobc 3.2 `-O2`):
+
+| | ADD | SUB | MUL | DIV | CMP | S2F | F2S |
+|---|---|---|---|---|---|---|---|
+| before | 4,258 ns | 4,132 ns | 3,269 ns | 3,499 ns | 1,923 ns | 1,463 ns | 1,068 ns |
+| after | 190 ns | 199 ns | 210 ns | 217 ns | 44 ns | 77 ns | 115 ns |
+
+The time went into 38-digit `COMP-3`: every unpack and pack converted several of them to GMP numbers and back. Doubles
+with an ordinary exponent now stay in `BINARY-DOUBLE` (DESIGN.md §6d).

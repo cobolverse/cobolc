@@ -238,8 +238,8 @@ time; `fib`'s own code was 1.9%. A COBOL microbenchmark then picked the design (
 and `18_float_exact` must stay bit-exact.
 - Since (BENCH.md, after milestone 23): the `alloca`s are laid out at compile time, loads and stores are byte moves,
   most integer arithmetic is native C smuggled through `SET`, `ADD` and reference modification (DESIGN.md §3), and
-  `norecurse` functions skip `LOCAL-STORAGE`. `fib` 0.037 s, Lua 0.154 s. Still open: softfloat's `COMP-3` internals,
-  `LOCAL-STORAGE` for everything else, i64 division and non-byte i64 shifts.
+  `norecurse` functions skip `LOCAL-STORAGE`. `fib` 0.037 s, Lua 0.154 s. Softfloat's `COMP-3` internals went later
+  for doubles (BENCH.md, 2026-12-24). Still open: `LOCAL-STORAGE` for everything else, i64 division and non-byte i64 shifts.
 
 ## 19. Csmith differential fuzzing
 

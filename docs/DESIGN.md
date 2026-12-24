@@ -204,6 +204,11 @@ GnuCOBOL's `FLOAT-LONG` arithmetic goes through decimals and isn't IEEE-exact (m
 emits `CALL "cobolc_fop" USING FOP-BLOCK` for every float op. `18_float_exact` checks thousands
 of random operations bit for bit against x86 hardware, and they all match.
 
+Unpacking and packing through decimals took microseconds, so doubles go a shorter way first (the `FAST-` paragraphs):
+exponents come out of a table by byte value, right shifts are a small multiplication and a move of whole bytes, and
+everything fits 8-byte binary items. NaNs, infinities, subnormals, `float` and the other operations still take the
+exact way, as does any result the short one can't give. `57_float_common` checks the short way against hardware.
+
 ## 6e. Being the linker, for wasi-libc
 
 With `--wasi`, cobolc compiles a whole program *including the C library*. That makes it the linker too:

@@ -28,6 +28,11 @@
 *>                        its sign; R = sign bit + 2 if not finite
 *>   FLR CEI TRC RND RNE  floor ceil trunc round(half away) rint(half even)
 *>
+*> The common cases of double arithmetic (no NaN, infinity or subnormal
+*> in or out) take a short cut first, the FAST- paragraphs: the same
+*> arithmetic on 8-byte binary items, with bytes moved instead of divided.
+*> What they can't do they leave to the exact code below them.
+*>
 *> Never use ** here for big powers: GnuCOBOL computes 2 ** 125 as 0.
 *> POW2 is built by doubling, which is exact. POW2(k + 1) = 2^k.
 *> =====================================================================
@@ -146,6 +151,60 @@ WORKING-STORAGE SECTION.
 01 FM-EXP                PIC 9(5).
 01 FM-FR                 PIC X(6000).
 01 FM-BYTE               BINARY-LONG.
+*> --------------------------------------------------------- short cut
+*> Bit patterns, significands and their bytes, lowest byte first.
+01 FAST-OK               PIC X.
+01 FAST-A.
+   05 DA-X               BINARY-DOUBLE SIGNED.
+01 FILLER REDEFINES FAST-A.
+   05 FILLER             PIC X(6).
+   05 DA-7               BINARY-CHAR UNSIGNED.
+   05 DA-8               BINARY-CHAR UNSIGNED.
+01 FAST-B.
+   05 DB-X               BINARY-DOUBLE SIGNED.
+01 FILLER REDEFINES FAST-B.
+   05 FILLER             PIC X(6).
+   05 DB-7               BINARY-CHAR UNSIGNED.
+   05 DB-8               BINARY-CHAR UNSIGNED.
+01 DA-S                  BINARY-LONG.
+01 DB-S                  BINARY-LONG.
+01 DA-E                  BINARY-LONG.
+01 DB-E                  BINARY-LONG.
+*> the magnitude to be rounded: FN * 2^(FN-E - 1075), and a bit more
+*> when FN-STICKY = "Y"
+01 FAST-N.
+   05 FN                 BINARY-DOUBLE SIGNED.
+01 FILLER REDEFINES FAST-N.
+   05 FN-BYTE            BINARY-CHAR UNSIGNED OCCURS 8.
+01 FN-E                  BINARY-LONG.
+01 FN-S                  BINARY-LONG.
+01 FN-STICKY             PIC X.
+*> a number about to be shifted right by whole bytes: move from its
+*> middle, and zeros follow
+01 FAST-T.
+   05 FT                 BINARY-DOUBLE SIGNED.
+   05 FILLER             PIC X(8) VALUE LOW-VALUES.
+01 FILLER REDEFINES FAST-T.
+   05 FT-BYTE            BINARY-CHAR UNSIGNED OCCURS 16.
+01 FAST-R.
+   05 FR-X               BINARY-DOUBLE SIGNED.
+01 FILLER REDEFINES FAST-R.
+   05 FILLER             PIC X(6).
+   05 FR-TOP             BINARY-SHORT UNSIGNED.
+01 FN-D                    BINARY-LONG.
+01 FQ                    BINARY-LONG.
+01 FI                    BINARY-LONG.
+01 FX-I                  USAGE INDEX.
+*> by byte value + 1
+01 FAST-TABLES.
+   05 FT-E8              BINARY-LONG OCCURS 256.
+   05 FT-E7              BINARY-LONG OCCURS 256.
+   05 FT-LEAD            BINARY-CHAR UNSIGNED OCCURS 256.
+   05 FT-LEN             BINARY-LONG OCCURS 256.
+   05 FT-ODD             BINARY-CHAR UNSIGNED OCCURS 256.
+*> 2^(n - 1)
+01 FAST-POW2.
+   05 FT-P2              BINARY-DOUBLE SIGNED OCCURS 63.
 
 LINKAGE SECTION.
 01 FOP-BLOCK.
@@ -162,7 +221,15 @@ MAIN-ENTRY.
         PERFORM VARYING PI FROM 2 BY 1 UNTIL PI > 13
             COMPUTE T10(PI) = T10(PI - 1) * 10
         END-PERFORM
+        PERFORM FAST-INIT
         MOVE "Y" TO INIT-DONE
+    END-IF
+    IF FOP-W = 64
+        MOVE "N" TO FAST-OK
+        PERFORM FAST-OP
+        IF FAST-OK = "Y"
+            GOBACK
+        END-IF
     END-IF
     EVALUATE FOP-OP
         WHEN "ADD" WHEN "SUB" WHEN "MUL" WHEN "DIV" WHEN "REM"
@@ -189,6 +256,327 @@ MAIN-ENTRY.
             STOP RUN
     END-EVALUATE
     GOBACK.
+
+*> =====================================================================
+*> The short cut for doubles
+*> =====================================================================
+FAST-INIT.
+    PERFORM VARYING FI FROM 0 BY 1 UNTIL FI > 255
+        COMPUTE FT-E8(FI + 1) = FUNCTION MOD(FI, 128) * 16
+        DIVIDE FI BY 16 GIVING FT-E7(FI + 1)
+        COMPUTE FT-LEAD(FI + 1) = FUNCTION MOD(FI, 16) + 16
+        MOVE FUNCTION MOD(FI, 2) TO FT-ODD(FI + 1)
+        MOVE 0 TO FT-LEN(FI + 1)
+        PERFORM VARYING FQ FROM 1 BY 1 UNTIL FQ > 8
+            IF FI >= POW2(FQ)
+                MOVE FQ TO FT-LEN(FI + 1)
+            END-IF
+        END-PERFORM
+    END-PERFORM
+    PERFORM VARYING FI FROM 1 BY 1 UNTIL FI > 63
+        MOVE POW2(FI) TO FT-P2(FI)
+    END-PERFORM.
+
+*> FOP-R and FAST-OK = "Y", or FAST-OK stays "N" and nothing is changed
+FAST-OP.
+    EVALUATE FOP-OP
+        WHEN "ADD"
+            PERFORM FAST-UNPACK
+            PERFORM FAST-ADD
+        WHEN "SUB"
+            PERFORM FAST-UNPACK
+            IF DB-S = 0
+                MOVE 1 TO DB-S
+            ELSE
+                MOVE 0 TO DB-S
+            END-IF
+            PERFORM FAST-ADD
+        WHEN "MUL"
+            PERFORM FAST-UNPACK
+            PERFORM FAST-MUL
+        WHEN "DIV"
+            PERFORM FAST-UNPACK
+            PERFORM FAST-DIV
+        WHEN "CMP"
+            PERFORM FAST-CMP
+        WHEN "S2F"
+            PERFORM FAST-FROM-INT
+        WHEN "F2S"
+            PERFORM FAST-TO-INT
+    END-EVALUATE.
+
+*> Signs, biased exponents, and 53-bit significands left in DA-X, DB-X.
+*> (An exponent of 0 or 2047 has no such significand; see each user.)
+FAST-UNPACK.
+    MOVE FOP-A TO DA-X
+    MOVE FOP-B TO DB-X
+    IF DA-X < 0 MOVE 1 TO DA-S ELSE MOVE 0 TO DA-S END-IF
+    IF DB-X < 0 MOVE 1 TO DB-S ELSE MOVE 0 TO DB-S END-IF
+    MOVE FT-E8(DA-8 + 1) TO DA-E
+    SET FX-I TO FT-E7(DA-7 + 1)
+    ADD FX-I TO DA-E
+    MOVE FT-E8(DB-8 + 1) TO DB-E
+    SET FX-I TO FT-E7(DB-7 + 1)
+    ADD FX-I TO DB-E
+    MOVE FT-LEAD(DA-7 + 1) TO DA-7
+    MOVE 0 TO DA-8
+    MOVE FT-LEAD(DB-7 + 1) TO DB-7
+    MOVE 0 TO DB-8.
+
+FAST-ADD.
+    IF DA-E < 1 OR DA-E > 2046 OR DB-E < 1 OR DB-E > 2046
+        PERFORM FAST-ADD-ZERO
+        EXIT PARAGRAPH
+    END-IF
+    MOVE "N" TO FN-STICKY
+    *> the larger exponent's significand, with 7 bits below it, in FN;
+    *> the other's shifted right by the difference FN-D, in FT: by FN-D's
+    *> remainder of 8 in the multiplication, by whole bytes in the MOVE
+    IF DA-E >= DB-E
+        MOVE DA-E TO FN-E FN-D
+        SET FX-I TO DB-E
+        SUBTRACT FX-I FROM FN-D
+        MOVE DA-S TO FN-S
+        COMPUTE FN = DA-X * 128
+    ELSE
+        MOVE DB-E TO FN-E FN-D
+        SET FX-I TO DA-E
+        SUBTRACT FX-I FROM FN-D
+        MOVE DB-S TO FN-S
+        COMPUTE FN = DB-X * 128
+        MOVE DA-X TO DB-X
+    END-IF
+    SUBTRACT 7 FROM FN-E
+    IF FN-D > 63
+        MOVE 0 TO FR-X
+        MOVE "Y" TO FN-STICKY
+    ELSE
+        *> FN-D / 8 and FN-D's remainder of 8
+        MOVE 0 TO FQ
+        PERFORM UNTIL FN-D < 8
+            SUBTRACT 8 FROM FN-D
+            ADD 1 TO FQ
+        END-PERFORM
+        COMPUTE FT = DB-X * FT-P2(8 - FN-D)
+        MOVE FAST-T(FQ + 1:8) TO FAST-R
+        IF FQ > 0
+            IF FAST-T(1:FQ) NOT = LOW-VALUES
+                MOVE "Y" TO FN-STICKY
+            END-IF
+        END-IF
+    END-IF
+    IF DA-S = DB-S
+        ADD FR-X TO FN
+    ELSE
+        SUBTRACT FR-X FROM FN
+        IF FN-STICKY = "Y"
+            SUBTRACT 1 FROM FN
+        END-IF
+        IF FN = 0
+            MOVE 0 TO FOP-R
+            MOVE "Y" TO FAST-OK
+            EXIT PARAGRAPH
+        END-IF
+        IF FN < 0
+            COMPUTE FN = 0 - FN
+            IF FN-S = 0 MOVE 1 TO FN-S ELSE MOVE 0 TO FN-S END-IF
+        END-IF
+    END-IF
+    PERFORM FAST-ROUND.
+
+*> x + 0 and 0 + x, for a finite x that is not 0 itself
+FAST-ADD-ZERO.
+    IF DA-E = 0 AND DA-X = 4503599627370496 AND DB-E > 0 AND DB-E < 2047
+        MOVE FOP-B TO DA-X
+        IF FOP-OP = "SUB"
+            IF DB-S = 0
+                SUBTRACT 128 FROM DA-8
+            ELSE
+                ADD 128 TO DA-8
+            END-IF
+        END-IF
+        MOVE DA-X TO FOP-R
+        MOVE "Y" TO FAST-OK
+    ELSE
+        IF DB-E = 0 AND DB-X = 4503599627370496 AND DA-E > 0 AND DA-E < 2047
+            MOVE FOP-A TO FOP-R
+            MOVE "Y" TO FAST-OK
+        END-IF
+    END-IF.
+
+FAST-MUL.
+    IF DA-E < 1 OR DA-E > 2046 OR DB-E < 1 OR DB-E > 2046
+        EXIT PARAGRAPH
+    END-IF
+    IF DA-S = DB-S MOVE 0 TO FN-S ELSE MOVE 1 TO FN-S END-IF
+    *> the product of the significands / 2^48, 57 or 58 bits
+    COMPUTE FN = DA-X * DB-X / 281474976710656
+    IF FN * 281474976710656 = DA-X * DB-X
+        MOVE "N" TO FN-STICKY
+    ELSE
+        MOVE "Y" TO FN-STICKY
+    END-IF
+    MOVE DA-E TO FN-E
+    SET FX-I TO DB-E
+    ADD FX-I TO FN-E
+    SUBTRACT 1027 FROM FN-E
+    PERFORM FAST-ROUND.
+
+FAST-DIV.
+    IF DA-E < 1 OR DA-E > 2046 OR DB-E < 1 OR DB-E > 2046
+        EXIT PARAGRAPH
+    END-IF
+    IF DA-S = DB-S MOVE 0 TO FN-S ELSE MOVE 1 TO FN-S END-IF
+    *> 2^55 times the quotient, 55 or 56 bits
+    COMPUTE FN = DA-X * 36028797018963968 / DB-X
+    IF FN * DB-X = DA-X * 36028797018963968
+        MOVE "N" TO FN-STICKY
+    ELSE
+        MOVE "Y" TO FN-STICKY
+    END-IF
+    MOVE DA-E TO FN-E
+    SET FX-I TO DB-E
+    SUBTRACT FX-I FROM FN-E
+    ADD 1020 TO FN-E
+    PERFORM FAST-ROUND.
+
+*> FN, FN-E, FN-S and FN-STICKY -> FOP-R. FN has 1 to 61 bits; where
+*> FN-STICKY is "Y" it has 55 or more.
+FAST-ROUND.
+    MOVE 8 TO FQ
+    PERFORM UNTIL FN-BYTE(FQ) NOT = 0
+        SUBTRACT 1 FROM FQ
+    END-PERFORM
+    *> FN-D = the bits below the last one kept
+    MOVE FT-LEN(FN-BYTE(FQ) + 1) TO FN-D
+    PERFORM UNTIL FQ = 1
+        ADD 8 TO FN-D
+        SUBTRACT 1 FROM FQ
+    END-PERFORM
+    SUBTRACT 53 FROM FN-D
+    SET FX-I TO FN-D
+    ADD FX-I TO FN-E
+    IF FN-E < 1 OR FN-E > 2046 OR FN-D > 8
+        EXIT PARAGRAPH
+    END-IF
+    IF FN-D > 0
+        *> the bits to go become the lowest byte, whole
+        COMPUTE FT = FN * FT-P2(9 - FN-D)
+        MOVE FAST-T(2:8) TO FAST-R
+        IF FT-BYTE(1) > 128 OR (FT-BYTE(1) = 128
+           AND (FN-STICKY = "Y" OR FT-ODD(FT-BYTE(2) + 1) = 1))
+            ADD 1 TO FR-X
+        END-IF
+    ELSE
+        COMPUTE FR-X = FN * FT-P2(1 - FN-D)
+    END-IF
+    *> The leading bit adds 1 to the exponent field, and so does a carry
+    *> out of the rounding, up to infinity.
+    SUBTRACT 1 FROM FN-E
+    SET FX-I TO FN-E
+    SET FX-I UP BY FX-I
+    SET FX-I UP BY FX-I
+    SET FX-I UP BY FX-I
+    SET FX-I UP BY FX-I
+    IF FN-S = 1
+        SET FX-I UP BY 32768
+    END-IF
+    ADD FX-I TO FR-TOP
+    MOVE FR-X TO FOP-R
+    MOVE "Y" TO FAST-OK.
+
+FAST-FROM-INT.
+    IF FOP-W2 < 8 OR FOP-W2 > 64
+        EXIT PARAGRAPH
+    END-IF
+    IF FOP-A = 0
+        MOVE 0 TO FOP-R
+        MOVE "Y" TO FAST-OK
+        EXIT PARAGRAPH
+    END-IF
+    IF FOP-A < -1152921504606846976 OR FOP-A > 1152921504606846976
+        EXIT PARAGRAPH
+    END-IF
+    IF FOP-A < 0
+        COMPUTE FN = 0 - FOP-A
+        MOVE 1 TO FN-S
+    ELSE
+        MOVE FOP-A TO FN
+        MOVE 0 TO FN-S
+    END-IF
+    MOVE "N" TO FN-STICKY
+    MOVE 1075 TO FN-E
+    PERFORM FAST-ROUND.
+
+*> towards zero, when the result has at most 31 bits
+FAST-TO-INT.
+    IF FOP-W2 NOT = 32 AND FOP-W2 NOT = 64
+        EXIT PARAGRAPH
+    END-IF
+    PERFORM FAST-UNPACK
+    IF DA-E > 1053
+        EXIT PARAGRAPH
+    END-IF
+    MOVE 0 TO FOP-R
+    MOVE "Y" TO FAST-OK
+    IF DA-E < 1023
+        EXIT PARAGRAPH
+    END-IF
+    *> shift right by 1075 - DA-E = FN-D, 22 to 52: as in FAST-ADD
+    MOVE 1075 TO FN-D
+    SET FX-I TO DA-E
+    SUBTRACT FX-I FROM FN-D
+    MOVE 1 TO FQ
+    PERFORM UNTIL FN-D < 8
+        SUBTRACT 8 FROM FN-D
+        ADD 1 TO FQ
+    END-PERFORM
+    COMPUTE FT = DA-X * FT-P2(9 - FN-D)
+    MOVE FAST-T(FQ + 1:8) TO FAST-R
+    IF DA-S = 1
+        COMPUTE FOP-R = 0 - FR-X
+    ELSE
+        MOVE FR-X TO FOP-R
+    END-IF.
+
+*> Bit patterns order like the numbers when both are positive, and the
+*> other way round when both are negative.
+FAST-CMP.
+    MOVE FOP-A TO DA-X
+    MOVE FOP-B TO DB-X
+    MOVE FT-E8(DA-8 + 1) TO DA-E
+    SET FX-I TO FT-E7(DA-7 + 1)
+    ADD FX-I TO DA-E
+    MOVE FT-E8(DB-8 + 1) TO DB-E
+    SET FX-I TO FT-E7(DB-7 + 1)
+    ADD FX-I TO DB-E
+    IF DA-E = 2047 OR DB-E = 2047
+        EXIT PARAGRAPH
+    END-IF
+    *> -0 is 0
+    IF DA-X < 0 AND DA-E = 0 AND DA-X < -9223372036854775807
+        MOVE 0 TO DA-X
+    END-IF
+    IF DB-X < 0 AND DB-E = 0 AND DB-X < -9223372036854775807
+        MOVE 0 TO DB-X
+    END-IF
+    IF DA-X < 0 AND DB-X < 0
+        MOVE DA-X TO FN
+        MOVE DB-X TO DA-X
+        MOVE FN TO DB-X
+    END-IF
+    MOVE 0 TO FOP-R
+    MOVE "Y" TO FAST-OK
+    EVALUATE FOP-PRED(2:2)
+        WHEN "eq" IF DA-X =  DB-X MOVE 1 TO FOP-R END-IF
+        WHEN "ne" IF DA-X NOT = DB-X MOVE 1 TO FOP-R END-IF
+        WHEN "gt" IF DA-X >  DB-X MOVE 1 TO FOP-R END-IF
+        WHEN "ge" IF DA-X >= DB-X MOVE 1 TO FOP-R END-IF
+        WHEN "lt" IF DA-X <  DB-X MOVE 1 TO FOP-R END-IF
+        WHEN "le" IF DA-X <= DB-X MOVE 1 TO FOP-R END-IF
+        *> tru fal ord uno
+        WHEN OTHER MOVE "N" TO FAST-OK
+    END-EVALUATE.
 
 *> frexp: A = m * 2^e, |m| in [0.5, 1) -> R = m, W2 = e. Zero, inf and
 *> nan come back as they are, with e = 0. Exact: only the exponent moves.

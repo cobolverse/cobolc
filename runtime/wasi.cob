@@ -146,9 +146,30 @@ PROGRAM-ID. W-CLOCK-TIME-GET AS "c___imported_wasi_snapshot_preview1_clock_time_
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
+01 NOW.
+   05 NOW-DATE                PIC 9(8).
+   05 NOW-HH                  PIC 99.
+   05 NOW-MI                  PIC 99.
+   05 NOW-SS                  PIC 99.
+   05 NOW-CC                  PIC 99.
+   05 NOW-SIGN                PIC X.
+   05 NOW-OFF-HH              PIC 99.
+   05 NOW-OFF-MI              PIC 99.
+01 EPOCH-DAYS                 PIC S9(9) COMP-5.
+01 OFFSET-SECS                PIC S9(9) COMP-5.
 PROCEDURE DIVISION.
-    *> nanoseconds since midnight. It's always today in COBOL.
-    COMPUTE T64 = FUNCTION SECONDS-PAST-MIDNIGHT * 1000000000
+    *> Every clock is the calendar: nanoseconds since 1970-01-01 UTC, to the hundredth of a
+    *> second, from CURRENT-DATE and its offset from Greenwich. Programs that keep time in
+    *> files (PostgreSQL stamps its WAL and its checkpoints) need a real date.
+    MOVE FUNCTION CURRENT-DATE TO NOW
+    COMPUTE EPOCH-DAYS = FUNCTION INTEGER-OF-DATE(NOW-DATE)
+                       - FUNCTION INTEGER-OF-DATE(19700101)
+    COMPUTE OFFSET-SECS = NOW-OFF-HH * 3600 + NOW-OFF-MI * 60
+    IF NOW-SIGN = "-"
+        COMPUTE OFFSET-SECS = 0 - OFFSET-SECS
+    END-IF
+    COMPUTE T64 = (EPOCH-DAYS * 86400 + NOW-HH * 3600 + NOW-MI * 60 + NOW-SS
+                   - OFFSET-SECS) * 1000000000 + NOW-CC * 10000000
     MOVE T64B TO CC-MEM(CC-ARG(3) + 1:8)
     MOVE 0 TO CC-RET
     GOBACK.
@@ -231,7 +252,7 @@ PROGRAM-ID. W-FS AS "cobolc_wasi_fs".
 *>              COBOLC_ROOT=1 in the environment it is "/" instead, so an
 *>              absolute path names a file under the current directory
 *>              (PostgreSQL finds its share/ beside its bin/ that way)
-*>   fd 4..63   files, via GnuCOBOL's byte-stream routines (CBL_OPEN_FILE,
+*>   fd 4..255  files, via GnuCOBOL's byte-stream routines (CBL_OPEN_FILE,
 *>              CBL_READ_FILE, ...), at an offset we track ourselves, and
 *>              directories: a path, listed by fd_readdir with the C
 *>              library's opendir/readdir (COBOL can make directories and
@@ -267,7 +288,7 @@ COPY "cobolc-abi.cpy".
    88 STDIN-EOF    VALUE "E".
 *> the fd table: entry fd + 1
 01 FD-TABLE.
-   05 WF OCCURS 64.
+   05 WF OCCURS 256.
       10 WF-USED          PIC X VALUE "N".
       10 WF-HND           PIC X(4).
       10 WF-HNDN REDEFINES WF-HND USAGE BINARY-LONG SIGNED.
@@ -295,6 +316,11 @@ COPY "cobolc-abi.cpy".
 01 P-PTR   USAGE BINARY-DOUBLE SIGNED.
 01 P-LEN   USAGE BINARY-DOUBLE SIGNED.
 01 PATH-A  PIC X(1100).
+01 INO-PATH PIC X(1100).
+01 INO      USAGE BINARY-DOUBLE SIGNED.
+01 INO-K    USAGE BINARY-LONG.
+01 INO-N    USAGE BINARY-LONG.
+01 INO-H2   USAGE BINARY-DOUBLE SIGNED.
 01 PATH-B  PIC X(1100).
 01 PATH-D  PIC X(1104).
 01 EXISTS  PIC X.
@@ -668,6 +694,12 @@ E-FD-FILESTAT-GET.
             END-IF
     END-EVALUATE
     MOVE CC-ARG(2) TO BUF
+    IF FDX <= 3
+        MOVE SPACES TO INO-PATH
+        MOVE FDX TO INO-PATH(1:1)
+    ELSE
+        MOVE WF-PATH(IX) TO INO-PATH
+    END-IF
     PERFORM PUT-FILESTAT
     MOVE 0 TO CC-RET
     GOBACK.
@@ -730,9 +762,9 @@ E-PATH-OPEN.
         MOVE 31 TO CC-RET
         GOBACK
     END-IF
-    *> a free fd, 4..63
+    *> a free fd, 4..255 (PostgreSQL keeps up to max_files_per_process open)
     MOVE 0 TO IX
-    PERFORM VARYING J FROM 5 BY 1 UNTIL J > 64 OR IX > 0
+    PERFORM VARYING J FROM 5 BY 1 UNTIL J > 256 OR IX > 0
         IF WF-USED(J) NOT = "Y"
             MOVE J TO IX
         END-IF
@@ -816,8 +848,28 @@ E-PATH-FILESTAT-GET.
         MOVE 4 TO T8
     END-IF
     MOVE CC-ARG(5) TO BUF
+    MOVE PATH-A TO INO-PATH
     PERFORM PUT-FILESTAT
     MOVE 0 TO CC-RET
+    GOBACK.
+
+*> path_readlink(dirfd, path, path_len, buf, buf_len, *used): this file system has no
+*> links of its own to show (STAT-PATH follows the host's), so a path that is there is
+*> "not a link", EINVAL, as the C library's realpath() expects, and one that isn't is ENOENT
+E-PATH-READLINK.
+    ENTRY "c___imported_wasi_snapshot_preview1_path_readlink"
+    MOVE CC-ARG(2) TO P-PTR
+    MOVE CC-ARG(3) TO P-LEN
+    PERFORM GET-PATH
+    IF ERRNO = 0
+        PERFORM STAT-PATH
+        IF EXISTS = "N"
+            MOVE 44 TO ERRNO
+        ELSE
+            MOVE 28 TO ERRNO
+        END-IF
+    END-IF
+    MOVE ERRNO TO CC-RET
     GOBACK.
 
 *> path_unlink_file(dirfd, path, path_len)
@@ -973,7 +1025,7 @@ GET-IOV.
 FIND-FILE-FD.
     MOVE 0 TO ERRNO
     MOVE CC-ARG(1) TO FDX
-    IF FDX < 4 OR FDX > 63
+    IF FDX < 4 OR FDX > 255
         MOVE 8 TO ERRNO
     ELSE
         COMPUTE IX = FDX + 1
@@ -999,7 +1051,7 @@ GET-PATH-AT.
     MOVE 0 TO ERRNO
     MOVE SPACES TO PATH-A
     MOVE 0 TO IX
-    IF FDX >= 4 AND FDX <= 63
+    IF FDX >= 4 AND FDX <= 255
         IF WF-USED(FDX + 1) = "Y" AND WF-DIR(FDX + 1) = "Y"
             COMPUTE IX = FDX + 1
         END-IF
@@ -1165,11 +1217,29 @@ STAT-PATH.
 *> a 64-byte filestat at BUF: filetype (T8) at 16, nlink 1, size FSZ
 PUT-FILESTAT.
     MOVE LOW-VALUES TO CC-MEM(BUF + 1:64)
+    PERFORM INO-OF
+    MOVE INO TO T64
+    MOVE T64B TO CC-MEM(BUF + 9:8)
     MOVE T8B TO CC-MEM(BUF + 17:1)
     MOVE 1 TO T64
     MOVE T64B TO CC-MEM(BUF + 25:8)
     MOVE FSZ TO T64
     MOVE T64B TO CC-MEM(BUF + 33:8).
+
+*> an inode number for INO-PATH: a hash of the path. Two names for one file get two numbers,
+*> but two files never share one, which is what a program that compares them needs
+*> (PostgreSQL loads a library once per inode).
+INO-OF.
+    MOVE 7 TO INO INO-H2
+    MOVE FUNCTION LENGTH(FUNCTION TRIM(INO-PATH TRAILING)) TO INO-N
+    PERFORM VARYING INO-K FROM 1 BY 1 UNTIL INO-K > INO-N
+        IF INO-PATH(INO-K:1) = LOW-VALUE
+            EXIT PERFORM
+        END-IF
+        COMPUTE INO = FUNCTION MOD(INO * 31 + FUNCTION ORD(INO-PATH(INO-K:1)), 1000000007)
+        COMPUTE INO-H2 = FUNCTION MOD(INO-H2 * 131 + FUNCTION ORD(INO-PATH(INO-K:1)), 998244353)
+    END-PERFORM
+    COMPUTE INO = INO * 4294967296 + INO-H2 + 1.
 END PROGRAM W-FS.
 
 IDENTIFICATION DIVISION.
@@ -1187,7 +1257,6 @@ ENOSYS-MAIN.
     ENTRY "c___imported_wasi_snapshot_preview1_fd_filestat_set_times"
     ENTRY "c___imported_wasi_snapshot_preview1_path_filestat_set_times"
     ENTRY "c___imported_wasi_snapshot_preview1_path_link"
-    ENTRY "c___imported_wasi_snapshot_preview1_path_readlink"
     ENTRY "c___imported_wasi_snapshot_preview1_path_symlink"
     ENTRY "c___imported_wasi_snapshot_preview1_proc_raise"
     ENTRY "c___imported_wasi_snapshot_preview1_sock_accept"

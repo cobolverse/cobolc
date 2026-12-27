@@ -52,7 +52,7 @@ JOBS="${JOBS:-$(nproc)}"
 OBJS=(); PIDS=()
 build() {   # build FILE.cob KIND(plain|entry|main)
     local cob="$1" kind="$2" n; n="$(basename "${cob%.*}")"
-    local c="$W/$n.c" o="$W/$n.o" flags=(-C -free -fstatic-call -frelax-syntax-checks -I "$RT" -I "$ROOT/runtime")
+    local c="$W/$n.c" o="$W/$n.o" flags=(-C -free -fstatic-call -frelax-syntax-checks -D COBOLC-WASM -I "$RT" -I "$ROOT/runtime")
     [[ $kind == entry ]] && flags+=(-fimplicit-init)
     [[ $kind == main ]] && flags+=(-x)
     (cd "$W" && cobc "${flags[@]}" -o "$n.c" "$cob" 2>&1 | grep -v -e _FORTIFY_SOURCE -e 'previous definition' >&2 || true)

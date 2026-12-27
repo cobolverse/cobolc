@@ -177,7 +177,7 @@ else
     fi
     # 2. loweratomic: atomics (atomicrmw, cmpxchg, fence) become plain loads
     #    and stores. There is one thread, and COBOL has no other kind
-    #    (PostgreSQL's spinlocks and atomics: ROADMAP 30).
+    #    (PostgreSQL's spinlocks and atomics: ROADMAP 29).
     #    Then the scalarizer: vector arithmetic, shuffles and variable element
     #    indices become scalar code, so the translator only sees vectors as
     #    values and constant-index element access (ROADMAP 27). Phis are

@@ -308,6 +308,16 @@ Avoid the `gnucobol4` package, which is an early-dev snapshot. `cobc` prints a h
   negative last digit is 0x70 + digit (`p`-`y`), or `}`/`J`-`R` with `-fsign=EBCDIC`. DESIGN.md §10 has the table.
 - **The stand-in printf's `%.Ns`** read up to the next NUL, ignoring N, until `06_printf` checked it.
 
+- **A big program outgrows the translator's tables before its logic.** PostgreSQL (ROADMAP 29) needed hashed
+  function and struct lookup, a shared field pool, 4 MB IR lines and spilled initializers; each limit fails loudly
+  with its own `cobolc:` message, so raise the limit, keep the message.
+- **WASI programs compare files by inode.** `PUT-FILESTAT` hashes the path into `ino`; when it was 0 for every file,
+  PostgreSQL took `plpgsql.so` for the `dict_snowball.so` it had already loaded and found no call handler in it.
+- **`realpath()` asks `path_readlink` of every part of a path**, and gives up on ENOSYS: a part that isn't a link
+  must answer EINVAL (`wasi/12_realpath`).
+- **The WASI clock is the calendar**, from `CURRENT-DATE` and its offset from UTC. It used to be seconds past
+  midnight, and PostgreSQL stamped its WAL 1970-01-01.
+
 ## Style
 
 - COBOL keywords in UPPERCASE, and paragraph names that read like verbs (`DO-LOAD`, `EMIT-WRAP-TBIG`).

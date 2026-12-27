@@ -544,3 +544,26 @@ depend on these settings either: every test passes with them, and with `-std=mf`
 `tools/emitted-features.sh` answers the audit's "does cobolc emit X?" questions. Found on the way: `PIC 99 COMP` is
 1 byte under GnuCOBOL's default (the first run read 0), GnuCOBOL 3.1 has no `PROCEDURE DIVISION ... RETURNING`, and
 the stand-in printf ignored `%.Ns` and read on to the next NUL (fixed, `06_printf`).
+
+## 29. PostgreSQL on COBOL
+
+After SQLite, the other database: PostgreSQL's whole server, compiled for wasm32 and translated, run in its
+stand-alone mode (`postgres --single`: one process, no sockets), first natively and then in a browser. The build
+lives in [cobolverse/tupleton](https://github.com/cobolverse/tupleton) (`pg/build.sh`), which draws the data
+directory as a town. **Done when** initdb completes with the translated server and a script of DDL, DML,
+PL/pgSQL, full-text search and VACUUM gives the same answers as PostgreSQL compiled natively.
+
+**Done** (December 2026), natively: PostgreSQL 18.7's backend (791 object files), PL/pgSQL and the Snowball
+stemmers are 1.7 million lines of IR in 15,493 functions, and **4.6 million lines of COBOL in 15,750 programs**
+(12 minutes to translate, 3 to compile with GnuCOBOL and gcc, a 339 MB program). initdb runs it to completion in
+2 minutes (native: 0.3 s), and the script answers as native does. What PostgreSQL needed of the translator:
+- **size**: 32,768 functions with hashed lookup (was 4,096), 8,192 struct types sharing a pool of 131,072 fields
+  (was 256 types of 64 fields), 4 MB IR lines (the catalog's initializers run past 1 MB), integer initializers
+  packed eight bytes to a `MOVE X"..."` and spilled to a file past 200,000 lines;
+- **`llvm.is.fpclass`** (`isnan`, `isinf` at `-O1`, `59_fpclass`) and **`llvm.frameaddress`** (the stack-depth
+  check, `60_frame_address`), and atomics, which `c2cob` lowers with opt's `loweratomic` (`58_atomics`);
+- **from WASI** (`runtime/wasi.cob`): directories as descriptors with `fd_readdir`, `fd_pread`/`fd_pwrite`,
+  `ftruncate`, `fd_advise`, 252 open files (was 60), an inode number per path (PostgreSQL loads a library once per
+  inode), `path_readlink` saying "not a link" so `realpath()` works, `COBOLC_ROOT=1` to give the program one
+  directory as `/`, and a clock that is the calendar: nanoseconds since 1970 from `CURRENT-DATE`, where it used
+  to be seconds past midnight (`wasi/11_dirs`, `wasi/12_realpath`, `wasi/13_clock`).

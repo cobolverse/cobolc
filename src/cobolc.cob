@@ -38,13 +38,20 @@ FILE-CONTROL.
     SELECT COB-FILE ASSIGN TO WS-OUT-NAME
         ORGANIZATION IS LINE SEQUENTIAL
         FILE STATUS IS WS-OUT-STAT.
+    *> global initializer lines past INIT-LINE's 200,000 (PostgreSQL has
+    *> over a million) wait here until WRITE-INIT-PROGRAM
+    SELECT INIT-FILE ASSIGN TO WS-INIT-NAME
+        ORGANIZATION IS LINE SEQUENTIAL
+        FILE STATUS IS WS-INIT-STAT.
 DATA DIVISION.
 FILE SECTION.
 FD IR-FILE
-    RECORD VARYING IN SIZE FROM 0 TO 1048576 CHARACTERS DEPENDING ON IR-LEN.
-01 IR-REC                PIC X(1048576).
+    RECORD VARYING IN SIZE FROM 0 TO 4194304 CHARACTERS DEPENDING ON IR-LEN.
+01 IR-REC                PIC X(4194304).
 FD COB-FILE.
 01 COB-REC               PIC X(256).
+FD INIT-FILE.
+01 INIT-REC              PIC X(256).
 
 WORKING-STORAGE SECTION.
 *> ---------------------------------------------------------------- I/O
@@ -52,9 +59,16 @@ WORKING-STORAGE SECTION.
 01 WS-OUT-NAME           PIC X(512).
 01 WS-IN-STAT            PIC XX.
 01 WS-OUT-STAT           PIC XX.
+01 WS-INIT-NAME          PIC X(512).
+01 WS-INIT-STAT          PIC XX.
+01 INIT-SPILLED          PIC X VALUE "N".
+01 INIT-EOF              PIC X VALUE "N".
+01 IL-CUR                PIC X(256).
+01 IL-HAVE               PIC X VALUE "N".
+01 SPL-K                 BINARY-LONG.
 01 WS-EOF                PIC X VALUE "N".
-01 LN                    PIC X(1048576).
-01 LN-HIGH               BINARY-LONG VALUE 1048576.
+01 LN                    PIC X(4194304).
+01 LN-HIGH               BINARY-LONG VALUE 4194304.
 01 IR-LEN                BINARY-LONG.
 01 LN-LEN                BINARY-LONG.
 01 LINE-NO               BINARY-LONG VALUE 0.
@@ -71,7 +85,7 @@ WORKING-STORAGE SECTION.
    05 TOK-POS            BINARY-LONG OCCURS 64.
    05 TOK-LEN            BINARY-LONG OCCURS 64.
 01 TB-START              BINARY-LONG.
-01 TB                    PIC X(1048576).
+01 TB                    PIC X(4194304).
 01 TB-LEN                BINARY-LONG.
 01 CI                    BINARY-LONG.
 01 DEPTH                 BINARY-LONG.
@@ -331,12 +345,26 @@ WORKING-STORAGE SECTION.
 *> 0x70000000, above the largest CC-MEM GnuCOBOL allows (256 MB), so it
 *> never equals a data address. (Label addresses live at 0x7F000000.)
 01 FN-TABLE.
-   05 FN-ENTRY OCCURS 4096.
+   05 FN-ENTRY OCCURS 32768.
       10 FN-T-NAME       PIC X(128).
       10 FN-T-TAKEN      PIC X.
       10 FN-T-DEF        PIC X.
       10 FN-T-ALIAS      BINARY-LONG.
 01 FN-T-N                BINARY-LONG VALUE 0.
+*> name -> index hash chains for FN-TABLE and ST-TABLE (PostgreSQL has
+*> 15,000 functions; a linear search per call site took hours)
+01 FN-HASH.
+   05 FN-HHEAD           BINARY-LONG OCCURS 65536 VALUE 0.
+   05 FN-HNEXT           BINARY-LONG OCCURS 32768 VALUE 0.
+01 ST-HASH.
+   05 ST-HHEAD           BINARY-LONG OCCURS 65536 VALUE 0.
+   05 ST-HNEXT           BINARY-LONG OCCURS 8192 VALUE 0.
+01 XH-KEY                PIC X(1024).
+01 XH-L                  BINARY-LONG.
+01 XH-I                  BINARY-LONG.
+01 XH-ACC                BINARY-DOUBLE.
+01 XH-H                  BINARY-LONG.
+01 XH-J                  BINARY-LONG.
 *> attribute groups that say norecurse ("attributes #N = { ... }", pass 1)
 01 AT-TABLE.
    05 AT-NOREC           PIC X OCCURS 8192 VALUE "N".
@@ -469,17 +497,23 @@ WORKING-STORAGE SECTION.
 *> %struct.rect before the %struct.point it contains, and COBOL
 *> paragraphs cannot recurse, so RESOLVE-STRUCTS iterates to a fixpoint.
 01 ST-TABLE.
-   05 ST-ENTRY OCCURS 256.
+   05 ST-ENTRY OCCURS 8192.
       10 ST-NAME         PIC X(1024).
       10 ST-PACKED       PIC X.
       10 ST-DONE         PIC X.
       10 ST-SIZE         BINARY-DOUBLE SIGNED.
       10 ST-ALIGN        BINARY-DOUBLE SIGNED.
       10 ST-NF           BINARY-LONG.
-      10 ST-FIELD OCCURS 128.
-         15 ST-FOFF      BINARY-DOUBLE SIGNED.
-         15 ST-FTY       PIC X(1024).
+      10 ST-FB           BINARY-LONG.
 01 ST-N                  BINARY-LONG VALUE 0.
+*> The fields of every struct, in one pool: struct SI's field SF is
+*> SP-E(ST-FB(SI) + SF). (PostgreSQL has 1,500 struct types, and one
+*> of them has 400 fields; a fixed 128 per struct would be 1 GB.)
+01 SP-TABLE.
+   05 SP-E OCCURS 131072.
+      10 SP-FOFF         BINARY-DOUBLE SIGNED.
+      10 SP-FTY          PIC X(1024).
+01 SP-N                  BINARY-LONG VALUE 0.
 01 SI                    BINARY-LONG.
 01 SF                    BINARY-LONG.
 01 FS-NAME               PIC X(1024).
@@ -636,7 +670,7 @@ WORKING-STORAGE SECTION.
 01 BA-CNT                BINARY-LONG.
 01 BA-ARGS               PIC X(512).
 01 IB-OPX                PIC X(256).
-01 IB-TXT                PIC X(1048576).
+01 IB-TXT                PIC X(4194304).
 01 IB-LEN                BINARY-LONG.
 01 IB-N                  BINARY-LONG.
 01 IB-SEQ                BINARY-LONG VALUE 0.
@@ -659,7 +693,7 @@ WORKING-STORAGE SECTION.
 01 CX-B2                 PIC S9(38) COMP-3.
 01 CX-PLACE              PIC S9(38) COMP-3.
 01 CX-I                  BINARY-LONG.
-01 CX-TAIL               PIC X(1048576).
+01 CX-TAIL               PIC X(4194304).
 01 CX-PTR                BINARY-LONG.
 
 *> --------------------------------------------- constructors, linker
@@ -794,7 +828,9 @@ WORKING-STORAGE SECTION.
 01 LW-L                  BINARY-LONG.
 01 NG-I                  BINARY-LONG.
 01 NG-J                  BINARY-LONG.
-01 NG-TMP                PIC X(1048576).
+01 NG-TMP                PIC X(4194304).
+01 NG-L                  BINARY-LONG.
+01 NG-K                  BINARY-LONG.
 01 CL-SI                 BINARY-LONG.
 
 *> ------------------------------------- aggregate initializer work stack
@@ -902,7 +938,7 @@ WORKING-STORAGE SECTION.
 
 *> ------------------------------------------------------------ globals
 01 G-TY                  PIC X(1024).
-01 G-INIT                PIC X(1048576).
+01 G-INIT                PIC X(4194304).
 01 GI-LEN                BINARY-LONG.
 01 CS-BUF                PIC X(1048576).
 01 G-ADDR                BINARY-DOUBLE SIGNED.
@@ -911,6 +947,28 @@ WORKING-STORAGE SECTION.
 01 G-ELEM-SIZE           BINARY-DOUBLE SIGNED.
 01 HEXDIG                PIC X(16) VALUE "0123456789ABCDEF".
 01 HEXBUF                PIC X(64).
+01 FPC-MASK-TXT          PIC X(32).
+01 FPC-MASK              BINARY-LONG.
+01 FPC-BIT               BINARY-LONG.
+01 FPC-C                 BINARY-LONG.
+01 FPC-DIG               PIC 9.
+01 FPC-P                 BINARY-LONG.
+01 FPC-COND              PIC X(160).
+01 FPC-FRAC              PIC X(20).
+01 FPC-QUIET             PIC X(20).
+01 FPC-EMAX              PIC X(8).
+*> a run of initializer bytes being packed into one MOVE X"..." (PACK-INT)
+01 PK-HEX                PIC X(64).
+01 PK-HEXLEN             BINARY-LONG VALUE 0.
+01 PK-BYTES              BINARY-LONG VALUE 0.
+01 PK-START              BINARY-DOUBLE SIGNED VALUE 0.
+01 PK-V                  PIC S9(38) COMP-3.
+01 PK-W                  BINARY-LONG.
+01 PK-I                  BINARY-LONG.
+01 PK-B                  BINARY-LONG.
+01 PK-HI                 BINARY-LONG.
+01 PK-LO                 BINARY-LONG.
+01 PK-OK                 PIC X.
 01 HEX-LEN               BINARY-LONG.
 01 HEX-BYTES             BINARY-LONG.
 01 BYTE-VAL              BINARY-LONG.
@@ -1027,8 +1085,8 @@ REGISTER-FUNCTION.
         IF TOK(K)(1:1) = "@"
             MOVE 0 TO PP
             INSPECT TOK(K) TALLYING PP FOR CHARACTERS BEFORE INITIAL "("
-            IF FN-T-N >= 4096
-                MOVE "more than 4096 functions" TO FATAL-MSG
+            IF FN-T-N >= 32768
+                MOVE "more than 32768 functions" TO FATAL-MSG
                 PERFORM FATAL
             END-IF
             ADD 1 TO FN-T-N
@@ -1036,6 +1094,7 @@ REGISTER-FUNCTION.
             MOVE TOK(K)(2:PP - 1) TO FN-T-NAME(FN-T-N)
             MOVE "N" TO FN-T-TAKEN(FN-T-N)
             MOVE 0 TO FN-T-ALIAS(FN-T-N)
+            PERFORM FN-HASH-ADD
             IF FN-T-NAME(FN-T-N) = "setjmp" OR FN-T-NAME(FN-T-N) = "_setjmp"
                OR FN-T-NAME(FN-T-N) = "sigsetjmp"
                 MOVE "Y" TO SJ-MODULE
@@ -1052,11 +1111,16 @@ REGISTER-FUNCTION.
 *> LK-NAME "@add" -> FN-T-IDX (0 if not a function)
 FIND-FUNC.
     MOVE 0 TO FN-T-IDX
-    PERFORM VARYING FF-I FROM 1 BY 1 UNTIL FF-I > FN-T-N
-        IF FN-T-NAME(FF-I) = LK-NAME(2:)
-            MOVE FF-I TO FN-T-IDX
-            EXIT PERFORM
+    MOVE LK-NAME(2:) TO XH-KEY
+    PERFORM XH-HASH
+    *> chains are newest first; the first registration wins, as it did
+    *> when this was a linear search
+    MOVE FN-HHEAD(XH-H) TO XH-J
+    PERFORM UNTIL XH-J = 0
+        IF FN-T-NAME(XH-J) = LK-NAME(2:)
+            MOVE XH-J TO FN-T-IDX
         END-IF
+        MOVE FN-HNEXT(XH-J) TO XH-J
     END-PERFORM
     *> an alias is the function it names
     MOVE 0 TO AL-HOPS
@@ -1082,8 +1146,8 @@ RECORD-TO-LN.
 
 *> LN-LEN (an upper bound: the record length) -> without trailing spaces
 TRIM-LN.
-    IF LN-LEN >= 1048576
-        MOVE "an IR line is 1 MB or longer (LN and IR-REC are 1 MB)"
+    IF LN-LEN >= 4194304
+        MOVE "an IR line is 4 MB or longer (LN and IR-REC are 4 MB)"
             TO FATAL-MSG
         PERFORM FATAL
     END-IF
@@ -1148,8 +1212,15 @@ NORMALIZE-CONST-GEP.
                 END-EVALUATE
             END-PERFORM
             IF LN(NG-J:1) = "("
-                MOVE LN(NG-J:) TO NG-TMP
-                MOVE NG-TMP TO LN(NG-I + 13:)
+                *> move the rest of the line left, then blank what it left behind
+                *> (bounded: LN is 4 MB, and this runs per constant expression)
+                COMPUTE NG-L = LN-LEN - NG-J + 1
+                MOVE LN(NG-J:NG-L) TO NG-TMP(1:NG-L)
+                MOVE NG-TMP(1:NG-L) TO LN(NG-I + 13:NG-L)
+                COMPUTE NG-K = NG-I + 13 + NG-L
+                IF NG-K <= LN-LEN
+                    MOVE SPACES TO LN(NG-K:LN-LEN - NG-K + 1)
+                END-IF
                 COMPUTE LN-LEN = LN-LEN - (NG-J - NG-I - 13)
             END-IF
         END-IF
@@ -1450,7 +1521,7 @@ CX-VALUE.
 *> replace LN(CX-START .. CX-RP) with the number in NUM-VAL
 CX-SPLICE.
     PERFORM ED-NUM
-    MOVE SPACES TO CX-TAIL
+    *> (only CX-TAIL(1:CX-I) is read: no need to clear 4 MB per constant)
     IF CX-RP < LN-LEN
         MOVE LN(CX-RP + 1:LN-LEN - CX-RP) TO CX-TAIL
     END-IF
@@ -4322,6 +4393,100 @@ FTYPE-WIDTH.
             PERFORM FATAL
     END-EVALUATE.
 
+*> llvm.is.fpclass.f32/f64(x, mask): is x in one of the classes the mask's
+*> bits name? (0 signaling NaN, 1 quiet NaN, 2 -inf, 3 -normal, 4 -subnormal,
+*> 5 -0, 6 +0, 7 +subnormal, 8 +normal, 9 +inf.) clang makes it from isinf()
+*> and friends. The bits are split into exponent (T64X) and fraction (TBIG),
+*> the class goes in T64X, and the mask, a constant, becomes a test of it.
+DO-FPCLASS.
+    MOVE SPLIT-TY(1) TO TY FCTX
+    PERFORM FTYPE-WIDTH
+    MOVE SPLIT-VAL(2) TO OPND
+    MOVE OPND TO FPC-MASK-TXT
+    MOVE SPLIT-VAL(1) TO OPND
+    PERFORM RESOLVE-OPERAND
+    MOVE SPACES TO E-LINE
+    STRING "    MOVE " DELIMITED BY SIZE OPX DELIMITED BY SPACE
+           " TO TBIG." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "    IF TBIG < 0 COMPUTE TBIG = TBIG + " DELIMITED BY SIZE
+           FHALF-TXT DELIMITED BY SPACE
+           " MOVE 1 TO T64Y ELSE MOVE 0 TO T64Y END-IF." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    IF FW = 32
+        MOVE "8388608" TO FPC-FRAC
+        MOVE "4194304" TO FPC-QUIET
+        MOVE "255" TO FPC-EMAX
+    ELSE
+        MOVE "4503599627370496" TO FPC-FRAC
+        MOVE "2251799813685248" TO FPC-QUIET
+        MOVE "2047" TO FPC-EMAX
+    END-IF
+    MOVE SPACES TO E-LINE
+    STRING "    DIVIDE TBIG BY " DELIMITED BY SIZE FPC-FRAC DELIMITED BY SPACE
+           " GIVING T64X REMAINDER TBIG." DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "    EVALUATE TRUE" TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "      WHEN T64X = " DELIMITED BY SIZE FPC-EMAX DELIMITED BY SPACE
+           " AND TBIG NOT = 0 AND TBIG < " DELIMITED BY SIZE
+           FPC-QUIET DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE "        MOVE 0 TO T64X" TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "      WHEN T64X = " DELIMITED BY SIZE FPC-EMAX DELIMITED BY SPACE
+           " AND TBIG NOT = 0" DELIMITED BY SIZE INTO E-LINE
+    PERFORM EMIT
+    MOVE "        MOVE 1 TO T64X" TO E-LINE
+    PERFORM EMIT
+    MOVE SPACES TO E-LINE
+    STRING "      WHEN T64X = " DELIMITED BY SIZE FPC-EMAX DELIMITED BY SPACE INTO E-LINE
+    PERFORM EMIT
+    MOVE "        IF T64Y = 1 MOVE 2 TO T64X ELSE MOVE 9 TO T64X END-IF" TO E-LINE
+    PERFORM EMIT
+    MOVE "      WHEN T64X = 0 AND TBIG = 0" TO E-LINE
+    PERFORM EMIT
+    MOVE "        IF T64Y = 1 MOVE 5 TO T64X ELSE MOVE 6 TO T64X END-IF" TO E-LINE
+    PERFORM EMIT
+    MOVE "      WHEN T64X = 0" TO E-LINE
+    PERFORM EMIT
+    MOVE "        IF T64Y = 1 MOVE 4 TO T64X ELSE MOVE 7 TO T64X END-IF" TO E-LINE
+    PERFORM EMIT
+    MOVE "      WHEN OTHER" TO E-LINE
+    PERFORM EMIT
+    MOVE "        IF T64Y = 1 MOVE 3 TO T64X ELSE MOVE 8 TO T64X END-IF" TO E-LINE
+    PERFORM EMIT
+    MOVE "    END-EVALUATE." TO E-LINE
+    PERFORM EMIT
+    *> the mask's bits, as a list of classes
+    COMPUTE FPC-MASK = FUNCTION NUMVAL(FPC-MASK-TXT)
+    MOVE SPACES TO FPC-COND
+    MOVE 1 TO FPC-P
+    PERFORM VARYING FPC-C FROM 0 BY 1 UNTIL FPC-C > 9
+        DIVIDE FPC-MASK BY 2 GIVING FPC-MASK REMAINDER FPC-BIT
+        IF FPC-BIT = 1
+            IF FPC-P > 1
+                STRING " OR" DELIMITED BY SIZE INTO FPC-COND WITH POINTER FPC-P
+            END-IF
+            MOVE FPC-C TO FPC-DIG
+            STRING " T64X = " DELIMITED BY SIZE FPC-DIG DELIMITED BY SIZE
+                INTO FPC-COND WITH POINTER FPC-P
+        END-IF
+    END-PERFORM
+    IF FPC-P = 1
+        MOVE "0" TO M1
+    ELSE
+        MOVE SPACES TO E-LINE
+        STRING "    IF" DELIMITED BY SIZE FPC-COND(1:FPC-P - 1) DELIMITED BY SIZE
+               " MOVE 1 TO TBIG ELSE MOVE 0 TO TBIG END-IF." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+        MOVE "TBIG" TO M1
+    END-IF
+    PERFORM EMIT-MOVE-M1-DX.
+
 *> CALL "cobolc_fop" with FO-OP, FO-PRED, FO-A, FO-B, FO-W, FO-W2; the
 *> result lands in DX. Blank/zero inputs are not set.
 EMIT-FOP.
@@ -5157,9 +5322,9 @@ FLATTEN.
                     PERFORM FATAL
                 END-IF
                 IF FL-KIND(FL-D) = "S"
-                    MOVE ST-FTY(FL-SIDX(FL-D), FL-I(FL-D)) TO FL-TY(FL-D + 1)
+                    MOVE SP-FTY(ST-FB(FL-SIDX(FL-D)) + FL-I(FL-D)) TO FL-TY(FL-D + 1)
                     COMPUTE FL-BASE(FL-D + 1) = FL-BASE(FL-D)
-                        + ST-FOFF(FL-SIDX(FL-D), FL-I(FL-D))
+                        + SP-FOFF(ST-FB(FL-SIDX(FL-D)) + FL-I(FL-D))
                 ELSE
                     MOVE FL-ETY(FL-D) TO FL-TY(FL-D + 1)
                     COMPUTE FL-BASE(FL-D + 1) = FL-BASE(FL-D)
@@ -5269,12 +5434,12 @@ LEAF-RANGE.
             END-IF
             MOVE FS-IDX TO LR-S
             PERFORM VARYING LR-J FROM 1 BY 1 UNTIL LR-J > LR-IDX
-                MOVE ST-FTY(LR-S, LR-J) TO FL-IN
+                MOVE SP-FTY(ST-FB(LR-S) + LR-J) TO FL-IN
                 MOVE "C" TO FL-MODE
                 PERFORM FLATTEN
                 ADD FL-COUNT TO LR-START
             END-PERFORM
-            MOVE ST-FTY(LR-S, LR-IDX + 1) TO LR-CUR
+            MOVE SP-FTY(ST-FB(LR-S) + LR-IDX + 1) TO LR-CUR
         END-IF
     END-PERFORM
     MOVE LR-CUR TO FL-IN
@@ -5762,14 +5927,14 @@ DO-GEP.
                     TO FATAL-MSG
                 PERFORM FATAL
             END-IF
-            IF ST-FOFF(FS-IDX, GEP-FIELD) NOT = 0
-                MOVE ST-FOFF(FS-IDX, GEP-FIELD) TO NUM-VAL
+            IF SP-FOFF(ST-FB(FS-IDX) + GEP-FIELD) NOT = 0
+                MOVE SP-FOFF(ST-FB(FS-IDX) + GEP-FIELD) TO NUM-VAL
                 PERFORM ED-NUM
                 STRING " + " DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
                        INTO EXPR WITH POINTER EXPR-PTR
-                ADD ST-FOFF(FS-IDX, GEP-FIELD) TO GN-K
+                ADD SP-FOFF(ST-FB(FS-IDX) + GEP-FIELD) TO GN-K
             END-IF
-            MOVE ST-FTY(FS-IDX, GEP-FIELD) TO CUR-TY
+            MOVE SP-FTY(ST-FB(FS-IDX) + GEP-FIELD) TO CUR-TY
         ELSE
             IF K > 5
                 MOVE CUR-TY TO TS-TY
@@ -6879,6 +7044,13 @@ DO-INTRINSIC.
             STRING "    MOVE FOP-W2 TO " DELIMITED BY SIZE X3 DELIMITED BY SPACE
                    "." DELIMITED BY SIZE INTO E-LINE
             PERFORM EMIT
+        WHEN CALLEE(1:16) = "llvm.is.fpclass."
+            PERFORM DO-FPCLASS
+        WHEN CALLEE(1:18) = "llvm.frameaddress"
+            *> the frame is where this function's stack started: C uses it to
+            *> measure how deep the stack is (PostgreSQL's check_stack_depth)
+            MOVE "CC-SP" TO M1
+            PERFORM EMIT-MOVE-M1-DX
         WHEN CALLEE(1:10) = "llvm.sqrt."
             MOVE SPLIT-TY(1) TO TY FCTX
             PERFORM FTYPE-WIDTH
@@ -8629,8 +8801,8 @@ DO-INDIRECTBR.
     *> the target list, at full length: one per PERFORM return point in
     *> cobc's C, which made 9,873 bytes of it in the translator itself
     MOVE TOK-LEN(A-K(3)) TO IB-LEN
-    IF IB-LEN > 1048576
-        MOVE "indirectbr target list over 1 MB (ROADMAP 13)" TO FATAL-MSG
+    IF IB-LEN > 4194304
+        MOVE "indirectbr target list over 4 MB (ROADMAP 13)" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     MOVE LN(TOK-POS(A-K(3)):IB-LEN) TO IB-TXT
@@ -8977,6 +9149,7 @@ RESOLVE-ALIASES.
                     MOVE "N" TO FN-T-TAKEN(FN-T-N)
                     MOVE FN-T-DEF(FN-T-IDX) TO FN-T-DEF(FN-T-N)
                     MOVE FN-T-IDX TO FN-T-ALIAS(FN-T-N)
+                    PERFORM FN-HASH-ADD
                     MOVE "Y" TO AL-DONE(AL-I) AL-PROGRESS
                 ELSE
                     PERFORM FIND-GLOBAL
@@ -9095,6 +9268,7 @@ INIT-GLOBAL.
     PERFORM UNTIL FR-N = 0
         PERFORM INIT-NEXT-ELEMENT
     END-PERFORM
+    PERFORM PACK-FLUSH
     MOVE "B" TO EMIT-TO.
 
 *> one constant: IV-TY at IV-ADDR, text G-INIT(IV-POS:IV-LEN). Stores a
@@ -9118,6 +9292,10 @@ INIT-VALUE.
             *> CC-MEM starts as LOW-VALUES: nothing to do
             CONTINUE
         WHEN G-INIT(IV-POS:2) = 'c"'
+            IF IV-LEN > 1048000
+                MOVE "a string constant over 1 MB (CS-BUF is 1 MB)" TO FATAL-MSG
+                PERFORM FATAL
+            END-IF
             MOVE SPACES TO CS-BUF
             MOVE G-INIT(IV-POS:IV-LEN) TO CS-BUF(1:IV-LEN)
             MOVE IV-ADDR TO G-OFF
@@ -9250,8 +9428,8 @@ INIT-NEXT-ELEMENT.
                 TO FATAL-MSG
             PERFORM FATAL
         END-IF
-        MOVE ST-FTY(FR-SIDX(FR-N), FR-IDX(FR-N)) TO IV-TY
-        COMPUTE IV-ADDR = FR-ADDR(FR-N) + ST-FOFF(FR-SIDX(FR-N), FR-IDX(FR-N))
+        MOVE SP-FTY(ST-FB(FR-SIDX(FR-N)) + FR-IDX(FR-N)) TO IV-TY
+        COMPUTE IV-ADDR = FR-ADDR(FR-N) + SP-FOFF(ST-FB(FR-SIDX(FR-N)) + FR-IDX(FR-N))
     END-IF
     COMPUTE IV-POS = IE-SP + 1
     COMPUTE IV-LEN = IE-P - IE-SP - 1
@@ -9296,6 +9474,16 @@ PIECE-REST.
 
 *> store OPND (a constant) at G-OFF; TS-SIZE gives the width
 INIT-SCALAR.
+    *> An integer literal in an initializer is packed, little-endian, into
+    *> a run of bytes that becomes one MOVE X"..." per 32 bytes, instead of
+    *> two MOVEs per element: PostgreSQL's grammar tables alone are 250,000
+    *> elements. (Zeros outside a run cost nothing: CC-MEM starts zeroed.)
+    IF EMIT-TO = "I"
+        PERFORM PACK-INT
+        IF PK-OK = "Y"
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
     *> fix the width before RESOLVE-OPERAND (constant GEPs clobber TS-SIZE)
     PERFORM SET-PUN-REGS
     IF M1 = "WIDE"
@@ -9330,6 +9518,133 @@ INIT-SCALAR.
            ":" DELIMITED BY SIZE SZ-TXT DELIMITED BY SPACE
            ")." DELIMITED BY SIZE INTO E-LINE
     PERFORM EMIT.
+
+*> OPND (an iN literal, TS-SIZE bytes) at G-OFF -> the packed run.
+*> PK-OK = "N" (and nothing done) for anything else: pointers, floats,
+*> constant expressions, odd widths.
+PACK-INT.
+    MOVE "N" TO PK-OK
+    IF TS-SIZE NOT = 1 AND TS-SIZE NOT = 2 AND TS-SIZE NOT = 4 AND TS-SIZE NOT = 8
+        EXIT PARAGRAPH
+    END-IF
+    IF IV-TY NOT = "i8" AND IV-TY NOT = "i16" AND IV-TY NOT = "i32" AND IV-TY NOT = "i64"
+       AND IV-TY NOT = "i1"
+        EXIT PARAGRAPH
+    END-IF
+    EVALUATE TRUE
+        WHEN OPND = "true"
+            MOVE 1 TO PK-V
+        WHEN OPND = "false"
+            MOVE 0 TO PK-V
+        WHEN (OPND(1:1) IS NUMERIC) OR (OPND(1:1) = "-" AND OPND(2:1) IS NUMERIC)
+            MOVE 0 TO PK-I
+            INSPECT OPND TALLYING PK-I FOR CHARACTERS BEFORE INITIAL SPACE
+            IF PK-I > 20
+                EXIT PARAGRAPH
+            END-IF
+            *> digit by digit: NUMVAL goes through a double past 2^53
+            MOVE 0 TO PK-V
+            PERFORM VARYING PK-B FROM 1 BY 1 UNTIL PK-B > PK-I
+                IF OPND(PK-B:1) IS NUMERIC
+                    COMPUTE PK-V = PK-V * 10 + FUNCTION ORD(OPND(PK-B:1)) - 49
+                ELSE
+                    IF PK-B > 1 OR OPND(1:1) NOT = "-"
+                        EXIT PARAGRAPH
+                    END-IF
+                END-IF
+            END-PERFORM
+            IF OPND(1:1) = "-"
+                COMPUTE PK-V = 0 - PK-V
+            END-IF
+        WHEN OTHER
+            EXIT PARAGRAPH
+    END-EVALUATE
+    MOVE "Y" TO PK-OK
+    *> not where the run ends: start a new one (a zero needs none)
+    IF PK-BYTES > 0 AND G-OFF NOT = PK-START + PK-BYTES
+        PERFORM PACK-FLUSH
+    END-IF
+    IF PK-BYTES = 0
+        IF PK-V = 0
+            EXIT PARAGRAPH
+        END-IF
+        MOVE G-OFF TO PK-START
+    END-IF
+    *> two's complement, then a byte at a time, low first
+    IF PK-V < 0
+        COMPUTE PK-V = PK-V + TP2(TS-SIZE * 8 + 1)
+    END-IF
+    PERFORM VARYING PK-W FROM 1 BY 1 UNTIL PK-W > TS-SIZE
+        DIVIDE PK-V BY 256 GIVING PK-V REMAINDER PK-B
+        DIVIDE PK-B BY 16 GIVING PK-HI REMAINDER PK-LO
+        MOVE HEXDIG(PK-HI + 1:1) TO PK-HEX(PK-HEXLEN + 1:1)
+        MOVE HEXDIG(PK-LO + 1:1) TO PK-HEX(PK-HEXLEN + 2:1)
+        ADD 2 TO PK-HEXLEN
+        ADD 1 TO PK-BYTES
+        IF PK-BYTES = 32
+            PERFORM PACK-FLUSH
+            COMPUTE PK-START = G-OFF + PK-W
+        END-IF
+    END-PERFORM.
+
+PACK-FLUSH.
+    IF PK-BYTES > 0
+        COMPUTE NUM-VAL = PK-START + 1
+        PERFORM ED-NUM
+        MOVE NUM-TXT TO AL-TXT
+        MOVE PK-BYTES TO NUM-VAL
+        PERFORM ED-NUM
+        MOVE SPACES TO E-LINE
+        STRING '    MOVE X"' DELIMITED BY SIZE
+               PK-HEX(1:PK-HEXLEN) DELIMITED BY SIZE
+               '" TO CC-MEM(' DELIMITED BY SIZE AL-TXT DELIMITED BY SPACE
+               ":" DELIMITED BY SIZE NUM-TXT DELIMITED BY SPACE
+               ")." DELIMITED BY SIZE INTO E-LINE
+        PERFORM EMIT
+    END-IF
+    MOVE 0 TO PK-BYTES PK-HEXLEN.
+
+*> INIT-LINE(1..INIT-N) to the end of INIT-FILE (opened the first time)
+SPILL-INIT-LINES.
+    IF INIT-SPILLED = "N"
+        MOVE SPACES TO WS-INIT-NAME
+        STRING FUNCTION TRIM(WS-OUT-NAME) DELIMITED BY SIZE ".init" DELIMITED BY SIZE
+            INTO WS-INIT-NAME
+        OPEN OUTPUT INIT-FILE
+        IF WS-INIT-STAT NOT = "00"
+            MOVE "cannot write the initializer spill file (OUTPUT.cob.init)" TO FATAL-MSG
+            PERFORM FATAL
+        END-IF
+        MOVE "Y" TO INIT-SPILLED
+    END-IF
+    *> (its own counter: EMIT calls this from inside loops on K)
+    PERFORM VARYING SPL-K FROM 1 BY 1 UNTIL SPL-K > INIT-N
+        WRITE INIT-REC FROM INIT-LINE(SPL-K)
+    END-PERFORM
+    MOVE 0 TO INIT-N.
+
+*> the next initializer line -> IL-CUR (IL-HAVE = "N" at the end): the
+*> spill file's lines, then INIT-LINE's from K on
+NEXT-INIT-LINE.
+    MOVE "N" TO IL-HAVE
+    IF INIT-SPILLED = "Y" AND INIT-EOF = "N"
+        READ INIT-FILE INTO IL-CUR
+            AT END
+                MOVE "Y" TO INIT-EOF
+                CLOSE INIT-FILE
+                CALL "CBL_DELETE_FILE" USING WS-INIT-NAME
+            NOT AT END
+                MOVE "Y" TO IL-HAVE
+        END-READ
+        IF IL-HAVE = "Y"
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
+    IF K <= INIT-N
+        MOVE INIT-LINE(K) TO IL-CUR
+        ADD 1 TO K
+        MOVE "Y" TO IL-HAVE
+    END-IF.
 
 *> c"Hello\0A\00" -> MOVE X"48656C6C6F0A00" TO CC-MEM(addr:n), in chunks
 INIT-CSTRING.
@@ -10212,13 +10527,17 @@ REGISTER-STRUCT.
             PERFORM FATAL
         END-IF
     END-IF
-    IF ST-N >= 256
-        MOVE "more than 256 struct types" TO FATAL-MSG
+    IF ST-N >= 8192
+        MOVE "more than 8192 struct types" TO FATAL-MSG
         PERFORM FATAL
     END-IF
     ADD 1 TO ST-N
     MOVE ST-N TO FS-IDX
     MOVE FS-NAME TO ST-NAME(FS-IDX)
+    MOVE FS-NAME TO XH-KEY
+    PERFORM XH-HASH
+    MOVE ST-HHEAD(XH-H) TO ST-HNEXT(FS-IDX)
+    MOVE FS-IDX TO ST-HHEAD(XH-H)
     MOVE "N" TO ST-PACKED(FS-IDX) ST-DONE(FS-IDX)
     MOVE 0 TO ST-NF(FS-IDX) ST-SIZE(FS-IDX)
     MOVE 1 TO ST-ALIGN(FS-IDX)
@@ -10242,8 +10561,14 @@ REGISTER-STRUCT.
     END-IF
     PERFORM SPLIT2
     MOVE S2-N TO ST-NF(FS-IDX)
+    MOVE SP-N TO ST-FB(FS-IDX)
+    IF SP-N + S2-N > 131072
+        MOVE "more than 131072 struct fields in all" TO FATAL-MSG
+        PERFORM FATAL
+    END-IF
+    ADD S2-N TO SP-N
     PERFORM VARYING SF FROM 1 BY 1 UNTIL SF > S2-N
-        MOVE S2-ITEM(SF) TO ST-FTY(FS-IDX, SF)
+        MOVE S2-ITEM(SF) TO SP-FTY(ST-FB(FS-IDX) + SF)
     END-PERFORM.
 
 *> S2-SRC (S2-LEN chars) -> S2-ITEM(1..S2-N): whole pieces split on
@@ -10365,8 +10690,8 @@ CONST-GEP.
                     MOVE "constant getelementptr: bad struct step" TO FATAL-MSG
                     PERFORM FATAL
                 END-IF
-                ADD ST-FOFF(FS-IDX, CG-IDX + 1) TO CG-ADDR
-                MOVE ST-FTY(FS-IDX, CG-IDX + 1) TO CG-CUR
+                ADD SP-FOFF(ST-FB(FS-IDX) + CG-IDX + 1) TO CG-ADDR
+                MOVE SP-FTY(ST-FB(FS-IDX) + CG-IDX + 1) TO CG-CUR
         END-EVALUATE
     END-PERFORM
     MOVE CG-ADDR TO NUM-VAL.
@@ -10382,12 +10707,33 @@ LAST-WORD.
 
 FIND-STRUCT.
     MOVE 0 TO FS-IDX
-    PERFORM VARYING SI FROM 1 BY 1 UNTIL SI > ST-N
-        IF ST-NAME(SI) = FS-NAME
-            MOVE SI TO FS-IDX
-            EXIT PERFORM
+    MOVE FS-NAME TO XH-KEY
+    PERFORM XH-HASH
+    MOVE ST-HHEAD(XH-H) TO XH-J
+    PERFORM UNTIL XH-J = 0
+        IF ST-NAME(XH-J) = FS-NAME
+            MOVE XH-J TO FS-IDX
         END-IF
+        MOVE ST-HNEXT(XH-J) TO XH-J
     END-PERFORM.
+
+*> XH-KEY -> XH-H (1..65536). Its own scratch: HASH-NAME's LK-NAME and
+*> HN-* are in use by whoever called FIND-FUNC.
+XH-HASH.
+    COMPUTE XH-L = FUNCTION LENGTH(FUNCTION TRIM(XH-KEY TRAILING))
+    MOVE 0 TO XH-ACC
+    PERFORM VARYING XH-I FROM 1 BY 1 UNTIL XH-I > XH-L
+        COMPUTE XH-ACC = FUNCTION MOD(XH-ACC * 31 + FUNCTION ORD(XH-KEY(XH-I:1)),
+                                      1000003)
+    END-PERFORM
+    COMPUTE XH-H = FUNCTION MOD(XH-ACC, 65536) + 1.
+
+*> FN-T-N's name into its hash chain
+FN-HASH-ADD.
+    MOVE FN-T-NAME(FN-T-N) TO XH-KEY
+    PERFORM XH-HASH
+    MOVE FN-HHEAD(XH-H) TO FN-HNEXT(FN-T-N)
+    MOVE FN-T-N TO FN-HHEAD(XH-H).
 
 *> Lay out every struct whose fields are all known; repeat until nothing
 *> changes. Nested anonymous structs register themselves on the way.
@@ -10412,7 +10758,7 @@ COMPUTE-LAYOUT.
     MOVE 1 TO CL-MAXAL
     MOVE "Y" TO CL-OK
     PERFORM VARYING SF FROM 1 BY 1 UNTIL SF > ST-NF(CL-SI) OR CL-OK = "N"
-        MOVE ST-FTY(CL-SI, SF) TO SA-TY
+        MOVE SP-FTY(ST-FB(CL-SI) + SF) TO SA-TY
         PERFORM SIZE-ALIGN
         IF SA-OK = "N"
             MOVE "N" TO CL-OK
@@ -10426,7 +10772,7 @@ COMPUTE-LAYOUT.
                     MOVE SA-ALIGN TO CL-MAXAL
                 END-IF
             END-IF
-            MOVE CL-OFF TO ST-FOFF(CL-SI, SF)
+            MOVE CL-OFF TO SP-FOFF(ST-FB(CL-SI) + SF)
             ADD SA-SIZE TO CL-OFF
         END-IF
     END-PERFORM
@@ -10469,8 +10815,7 @@ EMIT.
     END-IF
     IF EMIT-TO = "I"
         IF INIT-N >= 200000
-            MOVE "more than 200000 global initializer lines" TO FATAL-MSG
-            PERFORM FATAL
+            PERFORM SPILL-INIT-LINES
         END-IF
         ADD 1 TO INIT-N
         MOVE E-LINE TO INIT-LINE(INIT-N)
@@ -10586,8 +10931,17 @@ WRITE-PROLOGUE.
 *> each program's own WORKING-STORAGE.
 WRITE-INIT-PROGRAM.
     MOVE 0 TO INIT-PARTS
+    *> the lines come from INIT-FILE first, if it was needed, then INIT-LINE
+    IF INIT-SPILLED = "Y"
+        PERFORM SPILL-INIT-LINES
+        CLOSE INIT-FILE
+        OPEN INPUT INIT-FILE
+        MOVE "N" TO INIT-EOF
+    END-IF
     MOVE 1 TO K
-    PERFORM UNTIL K > INIT-N
+    MOVE "N" TO IL-HAVE
+    PERFORM NEXT-INIT-LINE
+    PERFORM UNTIL IL-HAVE = "N"
         ADD 1 TO INIT-PARTS
         MOVE INIT-PARTS TO NUM-VAL
         PERFORM ED-NUM
@@ -10610,13 +10964,14 @@ WRITE-INIT-PROGRAM.
         MOVE "PROCEDURE DIVISION." TO E-LINE
         PERFORM WRITE-OUT
         MOVE 0 TO INIT-CHUNK
-        PERFORM UNTIL K > INIT-N
-            IF INIT-CHUNK >= 2000 AND INIT-LINE(K)(1:10) NOT = "    MOVE T"
+        PERFORM UNTIL IL-HAVE = "N"
+            IF INIT-CHUNK >= 2000 AND IL-CUR(1:10) NOT = "    MOVE T"
                 EXIT PERFORM
             END-IF
-            MOVE INIT-LINE(K) TO E-LINE
+            MOVE IL-CUR TO E-LINE
             PERFORM WRITE-OUT
-            ADD 1 TO INIT-CHUNK K
+            ADD 1 TO INIT-CHUNK
+            PERFORM NEXT-INIT-LINE
         END-PERFORM
         MOVE "    GOBACK." TO E-LINE
         PERFORM WRITE-OUT

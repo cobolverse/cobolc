@@ -200,10 +200,19 @@ PROGRAM-ID. W-PROC-EXIT AS "c___imported_wasi_snapshot_preview1_proc_exit".
 DATA DIVISION.
 WORKING-STORAGE SECTION.
 COPY "cobolc-abi.cpy".
+01 EXIT-CODE USAGE BINARY-LONG SIGNED.
 PROCEDURE DIVISION.
     *> close first: a CALL overwrites RETURN-CODE with the callee's
     CALL "cobolc_stdin_close"
-    MOVE CC-ARG(1) TO RETURN-CODE
+    MOVE CC-ARG(1) TO RETURN-CODE EXIT-CODE
+>>IF COBOLC-WASM IS DEFINED
+    *> In WebAssembly, STOP RUN cancels every program through a pointer with no
+    *> prototype, called with one argument; a call's type has to match its target's
+    *> there, and a program that takes USING parameters doesn't. So flush what
+    *> DISPLAY wrote and leave.
+    CALL "fflush" USING BY VALUE 0
+    CALL "_Exit" USING BY VALUE EXIT-CODE RETURNING OMITTED
+>>END-IF
     STOP RUN
     GOBACK.
 END PROGRAM W-PROC-EXIT.
@@ -457,7 +466,7 @@ E-FD-FILESTAT-SET-SIZE.
         GOBACK
     END-IF
     MOVE CC-ARG(2) TO NEWPOS
-    CALL "ftruncate" USING BY VALUE WF-HNDN(IX) BY VALUE NEWPOS
+    CALL "ftruncate" USING BY VALUE WF-HNDN(IX) BY VALUE SIZE 8 NEWPOS
     IF RETURN-CODE NOT = 0
         MOVE 29 TO CC-RET
         GOBACK
@@ -759,6 +768,16 @@ E-PATH-OPEN.
         GOBACK
     END-IF
     IF ISDIR = "Y" AND IS-W = "Y"
+        MOVE 31 TO CC-RET
+        GOBACK
+    END-IF
+    *> the C library turns fopen("") into a path of "." (its *at calls take
+    *> no empty names), and an empty name must find nothing: so the current
+    *> directory itself opens only as a directory (O_DIRECTORY, as opendir
+    *> asks). Lua's package.searchpath tries "" for an empty template.
+    IF ISDIR = "Y" AND FDX = 3 AND P-LEN = 1
+       AND CC-MEM(P-PTR + 1:1) = "."
+       AND FUNCTION MOD(FUNCTION INTEGER(OFL / 2), 2) = 0
         MOVE 31 TO CC-RET
         GOBACK
     END-IF

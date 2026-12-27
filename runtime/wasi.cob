@@ -227,9 +227,15 @@ PROGRAM-ID. W-FS AS "cobolc_wasi_fs".
 *>
 *>   fd 0       stdin: /dev/stdin as one-byte records (byte-exact, pipes ok)
 *>   fd 1, 2    stdout, stderr: DISPLAY
-*>   fd 3       the preopened directory ".": every relative path
+*>   fd 3       the preopened directory ".": every relative path. With
+*>              COBOLC_ROOT=1 in the environment it is "/" instead, so an
+*>              absolute path names a file under the current directory
+*>              (PostgreSQL finds its share/ beside its bin/ that way)
 *>   fd 4..63   files, via GnuCOBOL's byte-stream routines (CBL_OPEN_FILE,
-*>              CBL_READ_FILE, ...), at an offset we track ourselves
+*>              CBL_READ_FILE, ...), at an offset we track ourselves, and
+*>              directories: a path, listed by fd_readdir with the C
+*>              library's opendir/readdir (COBOL can make directories and
+*>              delete them, but has never been able to list one)
 *>
 *> Measured facts about the CBL_ routines this relies on:
 *>   access 2 (write) creates AND truncates; 3 (read/write) does neither.
@@ -264,6 +270,9 @@ COPY "cobolc-abi.cpy".
    05 WF OCCURS 64.
       10 WF-USED          PIC X VALUE "N".
       10 WF-HND           PIC X(4).
+      10 WF-HNDN REDEFINES WF-HND USAGE BINARY-LONG SIGNED.
+      10 WF-DIR           PIC X VALUE "N".
+      10 WF-PATH          PIC X(1100).
       10 WF-POS           USAGE BINARY-DOUBLE SIGNED.
       10 WF-R             PIC X.
       10 WF-W             PIC X.
@@ -305,6 +314,30 @@ COPY "cobolc-abi.cpy".
 01 NB      USAGE BINARY-DOUBLE SIGNED.
 01 TOTAL   USAGE BINARY-DOUBLE SIGNED.
 01 DONE    PIC X.
+*> fd_readdir: the C library's DIR, one entry at a time
+01 RD-Z    PIC X(1104).
+01 RD-DH   USAGE POINTER.
+01 RD-DP   USAGE POINTER.
+01 RD-N    USAGE BINARY-DOUBLE SIGNED.
+01 RD-COOKIE USAGE BINARY-DOUBLE SIGNED.
+01 RD-LEN  USAGE BINARY-DOUBLE SIGNED.
+01 RD-USED USAGE BINARY-DOUBLE SIGNED.
+01 RD-NL   USAGE BINARY-LONG SIGNED.
+01 RD-K    USAGE BINARY-LONG SIGNED.
+01 RD-ENT  PIC X(300).
+01 RD-NAME PIC X(256).
+01 SAVE-POS USAGE BINARY-DOUBLE SIGNED.
+01 ROOT-ENV PIC X(8).
+*> where struct dirent keeps d_name (1-based): glibc on x86-64 and
+*> aarch64 put it after d_ino, d_off, d_reclen and d_type; wasi-libc,
+*> under the browser builds (cobc -D COBOLC-WASM), after d_ino and d_type
+>>IF COBOLC-WASM IS DEFINED
+01 DNAME-AT USAGE BINARY-LONG SIGNED VALUE 10.
+>>ELSE
+01 DNAME-AT USAGE BINARY-LONG SIGNED VALUE 20.
+>>END-IF
+LINKAGE SECTION.
+01 L-DIRENT PIC X(300).
 PROCEDURE DIVISION.
 FS-MAIN.
     GOBACK.
@@ -317,40 +350,145 @@ E-FD-READ.
     IF CC-ARG(1) = 0
         PERFORM READ-STDIN
     ELSE
-        PERFORM FIND-FILE-FD
-        IF ERRNO = 0 AND WF-R(IX) NOT = "Y"
-            MOVE 8 TO ERRNO
-        END-IF
+        PERFORM FIND-READ-FD
         IF ERRNO NOT = 0
             MOVE ERRNO TO CC-RET
             GOBACK
         END-IF
-        PERFORM FILE-SIZE
-        PERFORM VARYING I FROM 0 BY 1 UNTIL I >= CC-ARG(3) OR DONE = "Y"
-            PERFORM GET-IOV
-            COMPUTE NB = FSZ - WF-POS(IX)
-            IF NB > LEN
-                MOVE LEN TO NB
-            END-IF
-            IF NB > 0
-                MOVE WF-POS(IX) TO C-OFS
-                MOVE NB TO C-CNT
-                MOVE 0 TO C-FLG
-                CALL "CBL_READ_FILE" USING WF-HND(IX) C-OFS C-CNT C-FLG
-                     CC-MEM(BUF + 1:NB)
-                IF RETURN-CODE NOT = 0 AND RETURN-CODE NOT = 10
-                    MOVE 29 TO CC-RET
-                    GOBACK
-                END-IF
-                ADD NB TO WF-POS(IX) TOTAL
-            END-IF
-            IF NB < LEN
-                MOVE "Y" TO DONE
-            END-IF
-        END-PERFORM
+        PERFORM READ-IOVS
+        IF ERRNO NOT = 0
+            MOVE ERRNO TO CC-RET
+            GOBACK
+        END-IF
     END-IF
     MOVE TOTAL TO T32
     MOVE T32B TO CC-MEM(CC-ARG(4) + 1:4)
+    MOVE 0 TO CC-RET
+    GOBACK.
+
+*> fd_pread(fd, iovs, iovs_len, offset, *nread): a read at an offset that
+*> leaves the file position where it was (PostgreSQL reads pages this way)
+E-FD-PREAD.
+    ENTRY "c___imported_wasi_snapshot_preview1_fd_pread"
+    MOVE 0 TO TOTAL
+    MOVE "N" TO DONE
+    PERFORM FIND-READ-FD
+    IF ERRNO = 0 AND CC-ARG(4) < 0
+        MOVE 28 TO ERRNO
+    END-IF
+    IF ERRNO NOT = 0
+        MOVE ERRNO TO CC-RET
+        GOBACK
+    END-IF
+    MOVE WF-POS(IX) TO SAVE-POS
+    MOVE CC-ARG(4) TO WF-POS(IX)
+    PERFORM READ-IOVS
+    MOVE SAVE-POS TO WF-POS(IX)
+    IF ERRNO NOT = 0
+        MOVE ERRNO TO CC-RET
+        GOBACK
+    END-IF
+    MOVE TOTAL TO T32
+    MOVE T32B TO CC-MEM(CC-ARG(5) + 1:4)
+    MOVE 0 TO CC-RET
+    GOBACK.
+
+*> fd_pwrite(fd, iovs, iovs_len, offset, *nwritten): and the same for writes
+E-FD-PWRITE.
+    ENTRY "c___imported_wasi_snapshot_preview1_fd_pwrite"
+    MOVE 0 TO TOTAL
+    PERFORM FIND-WRITE-FD
+    IF ERRNO = 0 AND CC-ARG(4) < 0
+        MOVE 28 TO ERRNO
+    END-IF
+    IF ERRNO NOT = 0
+        MOVE ERRNO TO CC-RET
+        GOBACK
+    END-IF
+    MOVE WF-POS(IX) TO SAVE-POS
+    MOVE CC-ARG(4) TO WF-POS(IX)
+    PERFORM WRITE-IOVS-AT
+    MOVE SAVE-POS TO WF-POS(IX)
+    IF ERRNO NOT = 0
+        MOVE ERRNO TO CC-RET
+        GOBACK
+    END-IF
+    MOVE TOTAL TO T32
+    MOVE T32B TO CC-MEM(CC-ARG(5) + 1:4)
+    MOVE 0 TO CC-RET
+    GOBACK.
+
+*> fd_filestat_set_size(fd, size): ftruncate. The handle CBL_OPEN_FILE
+*> gives back is the C file descriptor, so the C library can do it.
+E-FD-FILESTAT-SET-SIZE.
+    ENTRY "c___imported_wasi_snapshot_preview1_fd_filestat_set_size"
+    PERFORM FIND-WRITE-FD
+    IF ERRNO = 0 AND CC-ARG(2) < 0
+        MOVE 28 TO ERRNO
+    END-IF
+    IF ERRNO NOT = 0
+        MOVE ERRNO TO CC-RET
+        GOBACK
+    END-IF
+    MOVE CC-ARG(2) TO NEWPOS
+    CALL "ftruncate" USING BY VALUE WF-HNDN(IX) BY VALUE NEWPOS
+    IF RETURN-CODE NOT = 0
+        MOVE 29 TO CC-RET
+        GOBACK
+    END-IF
+    MOVE 0 TO CC-RET
+    GOBACK.
+
+*> fd_advise: advice, taken under consideration
+E-FD-ADVISE.
+    ENTRY "c___imported_wasi_snapshot_preview1_fd_advise"
+    MOVE 0 TO CC-RET
+    GOBACK.
+
+*> fd_readdir(fd, buf, buf_len, cookie, *bufused): entries from number
+*> cookie on, each a 24-byte header (d_next, d_ino, d_namlen, d_type) and
+*> the name, as many as fit; the last may be cut short, and the C library
+*> asks again with a bigger buffer. The directory is listed afresh each
+*> time, so the cookie is just how many entries to skip.
+E-FD-READDIR.
+    ENTRY "c___imported_wasi_snapshot_preview1_fd_readdir"
+    PERFORM FIND-FILE-FD
+    IF ERRNO = 0 AND WF-DIR(IX) NOT = "Y"
+        MOVE 54 TO ERRNO
+    END-IF
+    IF ERRNO NOT = 0
+        MOVE ERRNO TO CC-RET
+        GOBACK
+    END-IF
+    MOVE CC-ARG(2) TO BUF
+    MOVE CC-ARG(3) TO RD-LEN
+    MOVE CC-ARG(4) TO RD-COOKIE
+    MOVE SPACES TO RD-Z
+    STRING WF-PATH(IX) DELIMITED BY SPACE X"00" DELIMITED BY SIZE INTO RD-Z
+    CALL "opendir" USING BY REFERENCE RD-Z RETURNING RD-DH
+    IF RD-DH = NULL
+        MOVE 44 TO CC-RET
+        GOBACK
+    END-IF
+    MOVE 0 TO RD-N RD-USED
+    MOVE "N" TO DONE
+    PERFORM UNTIL DONE = "Y"
+        CALL "readdir" USING BY VALUE RD-DH RETURNING RD-DP
+        IF RD-DP = NULL
+            MOVE "Y" TO DONE
+        ELSE
+            ADD 1 TO RD-N
+            IF RD-N > RD-COOKIE
+                PERFORM PUT-DIRENT
+                IF RD-USED >= RD-LEN
+                    MOVE "Y" TO DONE
+                END-IF
+            END-IF
+        END-IF
+    END-PERFORM
+    CALL "closedir" USING BY VALUE RD-DH
+    MOVE RD-USED TO T32
+    MOVE T32B TO CC-MEM(CC-ARG(5) + 1:4)
     MOVE 0 TO CC-RET
     GOBACK.
 
@@ -373,10 +511,7 @@ E-FD-WRITE.
                 END-IF
             END-PERFORM
         WHEN OTHER
-            PERFORM FIND-FILE-FD
-            IF ERRNO = 0 AND WF-W(IX) NOT = "Y"
-                MOVE 8 TO ERRNO
-            END-IF
+            PERFORM FIND-WRITE-FD
             IF ERRNO NOT = 0
                 MOVE ERRNO TO CC-RET
                 GOBACK
@@ -388,16 +523,11 @@ E-FD-WRITE.
                         PERFORM FILE-SIZE
                         MOVE FSZ TO WF-POS(IX)
                     END-IF
-                    MOVE WF-POS(IX) TO C-OFS
-                    MOVE LEN TO C-CNT
-                    MOVE 0 TO C-FLG
-                    CALL "CBL_WRITE_FILE" USING WF-HND(IX) C-OFS C-CNT C-FLG
-                         CC-MEM(BUF + 1:LEN)
-                    IF RETURN-CODE NOT = 0
-                        MOVE 29 TO CC-RET
+                    PERFORM WRITE-ONE
+                    IF ERRNO NOT = 0
+                        MOVE ERRNO TO CC-RET
                         GOBACK
                     END-IF
-                    ADD LEN TO WF-POS(IX) TOTAL
                 END-IF
             END-PERFORM
     END-EVALUATE
@@ -463,8 +593,10 @@ E-FD-CLOSE.
         MOVE ERRNO TO CC-RET
         GOBACK
     END-IF
-    CALL "CBL_CLOSE_FILE" USING WF-HND(IX)
-    MOVE "N" TO WF-USED(IX)
+    IF WF-DIR(IX) NOT = "Y"
+        CALL "CBL_CLOSE_FILE" USING WF-HND(IX)
+    END-IF
+    MOVE "N" TO WF-USED(IX) WF-DIR(IX)
     MOVE 0 TO CC-RET
     GOBACK.
 
@@ -500,6 +632,9 @@ E-FD-FDSTAT-GET.
             MOVE LOW-VALUES TO CC-MEM(CC-ARG(2) + 1:8)
             MOVE ALL X"FF" TO CC-MEM(CC-ARG(2) + 9:16)
             MOVE 4 TO T8
+            IF WF-DIR(IX) = "Y"
+                MOVE 3 TO T8
+            END-IF
             MOVE T8B TO CC-MEM(CC-ARG(2) + 1:1)
             IF WF-APP(IX) = "Y"
                 MOVE 1 TO T8
@@ -525,8 +660,12 @@ E-FD-FILESTAT-GET.
                 MOVE ERRNO TO CC-RET
                 GOBACK
             END-IF
-            PERFORM FILE-SIZE
-            MOVE 4 TO T8
+            IF WF-DIR(IX) = "Y"
+                MOVE 3 TO T8
+            ELSE
+                PERFORM FILE-SIZE
+                MOVE 4 TO T8
+            END-IF
     END-EVALUATE
     MOVE CC-ARG(2) TO BUF
     PERFORM PUT-FILESTAT
@@ -553,6 +692,10 @@ E-FD-PRESTAT-DIR-NAME.
         GOBACK
     END-IF
     MOVE "." TO CC-MEM(CC-ARG(2) + 1:1)
+    ACCEPT ROOT-ENV FROM ENVIRONMENT "COBOLC_ROOT"
+    IF ROOT-ENV = "1"
+        MOVE "/" TO CC-MEM(CC-ARG(2) + 1:1)
+    END-IF
     MOVE 0 TO CC-RET
     GOBACK.
 
@@ -579,17 +722,12 @@ E-PATH-OPEN.
         MOVE "Y" TO IS-W
     END-IF
     PERFORM STAT-PATH
-    *> directories can't be fds here (no fd_readdir): opendir fails cleanly
-    IF ISDIR = "Y"
-        IF IS-W = "Y"
-            MOVE 31 TO CC-RET
-        ELSE
-            MOVE 58 TO CC-RET
-        END-IF
+    IF ISDIR = "N" AND FUNCTION MOD(FUNCTION INTEGER(OFL / 2), 2) = 1
+        MOVE 54 TO CC-RET
         GOBACK
     END-IF
-    IF FUNCTION MOD(FUNCTION INTEGER(OFL / 2), 2) = 1
-        MOVE 54 TO CC-RET
+    IF ISDIR = "Y" AND IS-W = "Y"
+        MOVE 31 TO CC-RET
         GOBACK
     END-IF
     *> a free fd, 4..63
@@ -601,6 +739,18 @@ E-PATH-OPEN.
     END-PERFORM
     IF IX = 0
         MOVE 33 TO CC-RET
+        GOBACK
+    END-IF
+    *> a directory is a path: fd_readdir lists it, and paths under it
+    *> start from it (openat)
+    IF ISDIR = "Y"
+        MOVE "Y" TO WF-USED(IX) WF-DIR(IX)
+        MOVE PATH-A TO WF-PATH(IX)
+        MOVE 0 TO WF-POS(IX)
+        MOVE "N" TO WF-R(IX) WF-W(IX) WF-APP(IX)
+        COMPUTE T32 = IX - 1
+        MOVE T32B TO CC-MEM(CC-ARG(9) + 1:4)
+        MOVE 0 TO CC-RET
         GOBACK
     END-IF
     IF IS-W = "Y"
@@ -629,6 +779,7 @@ E-PATH-OPEN.
         GOBACK
     END-IF
     MOVE "Y" TO WF-USED(IX)
+    MOVE "N" TO WF-DIR(IX)
     MOVE C-HND TO WF-HND(IX)
     MOVE 0 TO WF-POS(IX)
     MOVE IS-R TO WF-R(IX)
@@ -847,7 +998,25 @@ GET-PATH.
 GET-PATH-AT.
     MOVE 0 TO ERRNO
     MOVE SPACES TO PATH-A
+    MOVE 0 TO IX
+    IF FDX >= 4 AND FDX <= 63
+        IF WF-USED(FDX + 1) = "Y" AND WF-DIR(FDX + 1) = "Y"
+            COMPUTE IX = FDX + 1
+        END-IF
+    END-IF
     EVALUATE TRUE
+        WHEN IX > 0 AND P-LEN <= 0
+            MOVE WF-PATH(IX) TO PATH-A
+        WHEN IX > 0 AND P-LEN <= 1024
+            *> under a directory fd: its path, "/", the name
+            MOVE 1 TO J
+            STRING WF-PATH(IX) DELIMITED BY SPACE "/" DELIMITED BY SIZE
+                INTO PATH-A WITH POINTER J
+            IF J + P-LEN > 1100
+                MOVE 37 TO ERRNO
+            ELSE
+                MOVE CC-MEM(P-PTR + 1:P-LEN) TO PATH-A(J:P-LEN)
+            END-IF
         WHEN FDX NOT = 3
             MOVE 8 TO ERRNO
         WHEN P-LEN > 1024
@@ -862,6 +1031,120 @@ GET-PATH-AT.
             MOVE "./" TO PATH-A(1:2)
             MOVE CC-MEM(P-PTR + 1:P-LEN) TO PATH-A(3:P-LEN)
     END-EVALUATE.
+
+*> FIND-FILE-FD for reading: a directory is EISDIR, write-only EBADF
+FIND-READ-FD.
+    PERFORM FIND-FILE-FD
+    IF ERRNO = 0 AND WF-DIR(IX) = "Y"
+        MOVE 31 TO ERRNO
+    END-IF
+    IF ERRNO = 0 AND WF-R(IX) NOT = "Y"
+        MOVE 8 TO ERRNO
+    END-IF.
+
+FIND-WRITE-FD.
+    PERFORM FIND-FILE-FD
+    IF ERRNO = 0 AND WF-DIR(IX) = "Y"
+        MOVE 31 TO ERRNO
+    END-IF
+    IF ERRNO = 0 AND WF-W(IX) NOT = "Y"
+        MOVE 8 TO ERRNO
+    END-IF.
+
+*> the iovecs of CC-ARG(2), CC-ARG(3) from WF-POS(IX) on: TOTAL bytes read,
+*> stopping short at end of file (ERRNO 29 if the read fails)
+READ-IOVS.
+    MOVE 0 TO ERRNO
+    PERFORM FILE-SIZE
+    PERFORM VARYING I FROM 0 BY 1 UNTIL I >= CC-ARG(3) OR DONE = "Y"
+        PERFORM GET-IOV
+        COMPUTE NB = FSZ - WF-POS(IX)
+        IF NB > LEN
+            MOVE LEN TO NB
+        END-IF
+        IF NB > 0
+            MOVE WF-POS(IX) TO C-OFS
+            MOVE NB TO C-CNT
+            MOVE 0 TO C-FLG
+            CALL "CBL_READ_FILE" USING WF-HND(IX) C-OFS C-CNT C-FLG
+                 CC-MEM(BUF + 1:NB)
+            IF RETURN-CODE NOT = 0 AND RETURN-CODE NOT = 10
+                MOVE 29 TO ERRNO
+                EXIT PERFORM
+            END-IF
+            ADD NB TO WF-POS(IX) TOTAL
+        END-IF
+        IF NB < LEN
+            MOVE "Y" TO DONE
+        END-IF
+    END-PERFORM.
+
+*> the iovecs at WF-POS(IX), for pwrite (never appends)
+WRITE-IOVS-AT.
+    MOVE 0 TO ERRNO
+    PERFORM VARYING I FROM 0 BY 1 UNTIL I >= CC-ARG(3) OR ERRNO NOT = 0
+        PERFORM GET-IOV
+        IF LEN > 0
+            PERFORM WRITE-ONE
+        END-IF
+    END-PERFORM.
+
+*> CC-MEM(BUF + 1:LEN) at WF-POS(IX); a write past the end leaves zeros
+*> between, as a POSIX file would
+WRITE-ONE.
+    MOVE 0 TO ERRNO
+    MOVE WF-POS(IX) TO C-OFS
+    MOVE LEN TO C-CNT
+    MOVE 0 TO C-FLG
+    CALL "CBL_WRITE_FILE" USING WF-HND(IX) C-OFS C-CNT C-FLG
+         CC-MEM(BUF + 1:LEN)
+    IF RETURN-CODE NOT = 0
+        MOVE 29 TO ERRNO
+    ELSE
+        ADD LEN TO WF-POS(IX) TOTAL
+    END-IF.
+
+*> the readdir entry at RD-DP, number RD-N, into CC-MEM at BUF + RD-USED:
+*> as much of its header and name as RD-LEN leaves room for
+PUT-DIRENT.
+    SET ADDRESS OF L-DIRENT TO RD-DP
+    MOVE 0 TO RD-NL
+    INSPECT L-DIRENT(DNAME-AT:256) TALLYING RD-NL FOR CHARACTERS BEFORE INITIAL X"00"
+    MOVE SPACES TO RD-NAME
+    IF RD-NL > 0
+        MOVE L-DIRENT(DNAME-AT:RD-NL) TO RD-NAME(1:RD-NL)
+    END-IF
+    MOVE LOW-VALUES TO RD-ENT(1:24)
+    MOVE RD-N TO T64
+    MOVE T64B TO RD-ENT(1:8)
+    MOVE T64B TO RD-ENT(9:8)
+    MOVE RD-NL TO T32
+    MOVE T32B TO RD-ENT(17:4)
+    *> the type: "." and ".." are directories; anything else, ask
+    IF RD-NAME = "." OR RD-NAME = ".."
+        MOVE 3 TO T8
+    ELSE
+        MOVE SPACES TO PATH-A
+        STRING WF-PATH(IX) DELIMITED BY SPACE "/" DELIMITED BY SIZE
+               RD-NAME(1:RD-NL) DELIMITED BY SIZE INTO PATH-A
+        PERFORM STAT-PATH
+        MOVE 4 TO T8
+        IF ISDIR = "Y"
+            MOVE 3 TO T8
+        END-IF
+    END-IF
+    MOVE T8B TO RD-ENT(21:1)
+    IF RD-NL > 0
+        MOVE RD-NAME(1:RD-NL) TO RD-ENT(25:RD-NL)
+    END-IF
+    COMPUTE RD-K = 24 + RD-NL
+    IF RD-K > RD-LEN - RD-USED
+        COMPUTE RD-K = RD-LEN - RD-USED
+    END-IF
+    IF RD-K > 0
+        MOVE RD-ENT(1:RD-K) TO CC-MEM(BUF + RD-USED + 1:RD-K)
+        ADD RD-K TO RD-USED
+    END-IF.
 
 *> PATH-A -> EXISTS, ISDIR, FSZ. "x/." exists only if x is a directory.
 STAT-PATH.
@@ -899,14 +1182,9 @@ COPY "cobolc-abi.cpy".
 PROCEDURE DIVISION.
 ENOSYS-MAIN.
     ENTRY "c___imported_wasi_snapshot_preview1_clock_res_get"
-    ENTRY "c___imported_wasi_snapshot_preview1_fd_advise"
     ENTRY "c___imported_wasi_snapshot_preview1_fd_allocate"
     ENTRY "c___imported_wasi_snapshot_preview1_fd_fdstat_set_rights"
-    ENTRY "c___imported_wasi_snapshot_preview1_fd_filestat_set_size"
     ENTRY "c___imported_wasi_snapshot_preview1_fd_filestat_set_times"
-    ENTRY "c___imported_wasi_snapshot_preview1_fd_pread"
-    ENTRY "c___imported_wasi_snapshot_preview1_fd_pwrite"
-    ENTRY "c___imported_wasi_snapshot_preview1_fd_readdir"
     ENTRY "c___imported_wasi_snapshot_preview1_path_filestat_set_times"
     ENTRY "c___imported_wasi_snapshot_preview1_path_link"
     ENTRY "c___imported_wasi_snapshot_preview1_path_readlink"

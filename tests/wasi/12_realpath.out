@@ -1,0 +1,5 @@
+realpath(rp_dir) = rp_dir
+realpath(rp_dir/sub/file) = rp_dir/sub/file
+realpath(rp_dir/./sub/../sub/file) = rp_dir/sub/file
+realpath(rp_dir/missing): no such file
+readlink of a plain file: -1, EINVAL

@@ -1,0 +1,8 @@
+pages abc, position 0, size 24576
+after truncate 8192, read past end 0
+directory open ok, fsync 0
+openat ok
+base/1: ../ ./ 16384 PG_VERSION pg_filenode.map
+base: ../ ./ 1/
+rmdir non-empty: refused
+rmdir: 0, then base is gone

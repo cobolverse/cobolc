@@ -567,3 +567,12 @@ stemmers are 1.7 million lines of IR in 15,493 functions, and **4.6 million line
   inode), `path_readlink` saying "not a link" so `realpath()` works, `COBOLC_ROOT=1` to give the program one
   directory as `/`, and a clock that is the calendar: nanoseconds since 1970 from `CURRENT-DATE`, where it used
   to be seconds past midnight (`wasi/11_dirs`, `wasi/12_realpath`, `wasi/13_clock`).
+
+**Done** (December 2026), in the browser: the same COBOL, compiled by `tools/web/build-wasm.sh` with the WASI
+layer under it, is one 128 MB WebAssembly module (24 MB gzipped) that starts in 1.3 s under the page's own WASI
+and runs the whole script in about 3 s, from a data directory made by the COBOL server's own initdb. For the
+browser, `runtime/wasi.cob` and `cobolc-main.cob` have a `COBOLC-WASM` build (`build-wasm.sh` defines it):
+`proc_exit` flushes stdio and calls `_Exit`, because GnuCOBOL's exit handlers cancel each program with one
+argument too few for WebAssembly's typed calls; `ftruncate` takes its size as 64 bits; and there are no
+rlimits. `path_open` of `.` without `O_DIRECTORY` says "is a directory", which is what `fopen("")` comes to
+(Lua's test suite caught it, `wasi/07_lua_suite`).

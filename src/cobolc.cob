@@ -7046,7 +7046,7 @@ DO-INTRINSIC.
             PERFORM EMIT
         WHEN CALLEE(1:16) = "llvm.is.fpclass."
             PERFORM DO-FPCLASS
-        WHEN CALLEE(1:18) = "llvm.frameaddress"
+        WHEN CALLEE(1:17) = "llvm.frameaddress"
             *> the frame is where this function's stack started: C uses it to
             *> measure how deep the stack is (PostgreSQL's check_stack_depth)
             MOVE "CC-SP" TO M1

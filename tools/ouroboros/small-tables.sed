@@ -31,3 +31,6 @@ s/more than 65536 phi stubs/more than 8192 phi stubs/
 s/   05 PX-G OCCURS 8192\./   05 PX-G OCCURS 1024./
 s/IF PX-N > 8192/IF PX-N > 1024/
 s/more than 8192 phis/more than 1024 phis/
+s/   05 SP-E OCCURS 131072\./   05 SP-E OCCURS 16384./
+s/IF SP-N + S2-N > 131072/IF SP-N + S2-N > 16384/
+s/more than 131072 struct fields/more than 16384 struct fields/
